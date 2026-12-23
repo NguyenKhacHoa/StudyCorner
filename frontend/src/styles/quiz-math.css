@@ -1,0 +1,49 @@
+/*
+ * StudyCorner — Isolated Math & Exam Content Styles
+ * QUY TẮC (docs/RULES.md #6):
+ * - Cô lập hoàn toàn CSS KaTeX và nội dung đề thi bên trong `.quiz-math-content`.
+ * - CẤM khai báo hoặc ghi đè `:root`, `@theme`, hay global typography/reset.
+ */
+
+@import "katex/dist/katex.min.css";
+
+.quiz-math-content {
+  line-height: 1.7;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.quiz-math-content p {
+  margin-top: 0;
+  margin-bottom: 0.75rem;
+}
+
+.quiz-math-content p:last-child {
+  margin-bottom: 0;
+}
+
+.quiz-math-content .katex {
+  font-size: 1.05em;
+  line-height: 1.2;
+}
+
+.quiz-math-content .katex-display {
+  display: block;
+  margin: 0.875rem 0;
+  padding: 0.25rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+}
+
+.quiz-math-content pre {
+  overflow-x: auto;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+}
+
+.quiz-math-content img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+}
