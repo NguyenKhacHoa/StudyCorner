@@ -41,7 +41,7 @@ describe("Public Quizzes & Community Library (/quizzes)", () => {
     expect("email" in parsed.items[0]!).toBe(false);
   });
 
-  it("renders 2 tabs (Bộ đề của tôi / Thư viện cộng đồng) and hides Edit/Delete for non-owners", () => {
+  it("renders minimalist clickable cards routing to /quizzes/[id] and stops propagation on the ••• menu", () => {
     const source = readFileSync(
       resolve(process.cwd(), "src/app/quizzes/page.tsx"),
       "utf-8",
@@ -51,7 +51,8 @@ describe("Public Quizzes & Community Library (/quizzes)", () => {
     expect(source).toContain('setActiveTab("community")');
     expect(source).toContain("Bộ đề của tôi");
     expect(source).toContain("Thư viện cộng đồng");
+    expect(source).toContain("router.push(`/quizzes/${quizId}`)");
+    expect(source).toContain("e.stopPropagation()");
     expect(source).toContain("canManageCommunityQuiz");
-    expect(source).toContain("Làm bài ngay");
   });
 });

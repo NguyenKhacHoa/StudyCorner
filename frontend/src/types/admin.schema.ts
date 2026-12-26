@@ -166,3 +166,69 @@ export function computeJobStatusPercentages(overview: AdminOverview): {
   const failedPct = Math.max(0, 100 - completedPct - processingPct);
   return { completedPct, processingPct, failedPct };
 }
+
+export const AdminAiDailyPointSchema = z
+  .object({
+    date: z.string(),
+    label: z.string(),
+    total_calls: z.number().int().min(0),
+    rate_limited: z.number().int().min(0),
+  })
+  .strict();
+
+export const AdminTopAiUserItemSchema = z
+  .object({
+    user_id: z.string(),
+    display_name: z.string().nullable().optional().default(null),
+    email: z.string().nullable().optional().default(null),
+    calls_today: z.number().int().min(0),
+    total_tokens_today: z.number().int().min(0),
+  })
+  .strict();
+
+export const AdminQuizVisibilityCountsSchema = z
+  .object({
+    public: z.number().int().min(0),
+    unlisted: z.number().int().min(0),
+    private: z.number().int().min(0),
+  })
+  .strict();
+
+export const AdminAnalyticsSchema = z
+  .object({
+    active_users_7d: z.number().int().min(0),
+    ai_calls_today: z.number().int().min(0),
+    ai_calls_7d: z.number().int().min(0),
+    rate_limited_today: z.number().int().min(0),
+    rate_limited_7d: z.number().int().min(0),
+    free_tier_daily_limit: z.number().int().min(1),
+    ai_calls_by_action: z.record(z.string(), z.number().int().min(0)),
+    ai_daily_trend: z.array(AdminAiDailyPointSchema),
+    quizzes_by_visibility: AdminQuizVisibilityCountsSchema,
+    top_ai_users_today: z.array(AdminTopAiUserItemSchema),
+  })
+  .strict();
+export type AdminAnalytics = z.infer<typeof AdminAnalyticsSchema>;
+
+export const SystemCleanupReportSchema = z
+  .object({
+    dry_run: z.boolean(),
+    attempts_older_than_days: z.number().int().min(1),
+    jobs_older_than_days: z.number().int().min(1),
+    stale_attempts_found: z.number().int().min(0),
+    stale_jobs_found: z.number().int().min(0),
+    storage_files_found: z.number().int().min(0),
+    deleted_attempts: z.number().int().min(0),
+    deleted_jobs: z.number().int().min(0),
+    deleted_storage_files: z.number().int().min(0),
+  })
+  .strict();
+export type SystemCleanupReport = z.infer<typeof SystemCleanupReportSchema>;
+
+export function computeFreeTierUsagePercent(
+  callsToday: number,
+  dailyLimit: number,
+): number {
+  if (dailyLimit <= 0) return 0;
+  return Math.min(100, Math.round((callsToday * 100) / dailyLimit));
+}

@@ -476,3 +476,123 @@ erDiagram
   - `grading_status TEXT NULL`: `'exact_match' | 'semantic_match' | 'partial' | 'incorrect'`.
   - `ai_feedback TEXT NULL`: nhận xét ngắn gọn bằng tiếng Việt (tối đa 1–2 câu) giải thích lý do đạt yêu cầu hoặc thiếu ý nào.
   - `sub_results JSONB NULL`: mảng `SubQuestionGradeResult` gồm `{ "label": string, "is_correct": boolean, "grading_status": GradingStatus, "ai_feedback": string | null }`.
+
+
+---
+
+## Bổ Sung V2 — Bảng `public.flashcard_reviews` (Migration `012_flashcard_reviews.sql`)
+
+Lưu tiến độ lặp lại ngắt quãng theo thuật toán **SM-2** cho từng cặp `(user_id, question_id)`:
+
+| Cột | Kiểu dữ liệu | Ràng buộc | Mô tả |
+| --- | --- | --- | --- |
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Khóa chính |
+| `user_id` | `uuid` | `NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE` | Chủ sở hữu tiến độ ôn |
+| `quiz_id` | `uuid` | `NOT NULL REFERENCES public.quizzes(id) ON DELETE CASCADE` | Bộ đề chứa câu hỏi |
+| `question_id` | `uuid` | `NOT NULL REFERENCES public.questions(id) ON DELETE CASCADE` | Câu hỏi tương ứng |
+| `ease_factor` | `numeric(4,2)` | `NOT NULL DEFAULT 2.50 CHECK (ease_factor >= 1.30)` | Hệ số dễ nhớ SM-2 |
+| `interval_days` | `integer` | `NOT NULL DEFAULT 0 CHECK (interval_days >= 0)` | Số ngày tới lần ôn kế tiếp |
+| `repetitions` | `integer` | `NOT NULL DEFAULT 0 CHECK (repetitions >= 0)` | Số lần nhớ liên tiếp |
+| `next_review_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Thời điểm đến hạn ôn tiếp theo |
+| `last_reviewed_at` | `timestamptz` | `NULL` | Thời điểm ôn gần nhất |
+
+- **Unique constraint:** `UNIQUE (user_id, question_id)`.
+- **Indexes:** `(user_id, next_review_at)` và `(user_id, quiz_id)`.
+- **RLS:** Bật chặt trên `public.flashcard_reviews`, `REVOKE ALL` từ `anon`; `authenticated` chỉ được `SELECT / INSERT / UPDATE / DELETE` các dòng có `user_id = auth.uid()`.
+
+
+---
+
+## Bổ Sung V2 Đợt 1/3 — AI Explanation Cache, Cheat Sheet & `public.user_question_annotations` (Migration `013_ai_cache_cheatsheet_annotations.sql`)
+
+- **`public.questions`:** Bổ sung `ai_explanation TEXT NULL`, `ai_explanation_updated_at TIMESTAMPTZ NULL`.
+- **`public.quizzes`:** Bổ sung `cheat_sheet_md TEXT NULL` (bảng tóm tắt ý chính Markdown + KaTeX).
+- **`public.user_question_annotations`:**
+
+| Cột | Kiểu dữ liệu | Ràng buộc | Mô tả |
+| --- | --- | --- | --- |
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Khóa chính |
+| `user_id` | `uuid` | `NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE` | Chủ sở hữu ghi chú/câu tủ |
+| `quiz_id` | `uuid` | `NOT NULL REFERENCES public.quizzes(id) ON DELETE CASCADE` | Bộ đề |
+| `question_id` | `uuid` | `NOT NULL REFERENCES public.questions(id) ON DELETE CASCADE` | Câu hỏi |
+| `is_bookmarked` | `boolean` | `NOT NULL DEFAULT false` | Cờ đánh dấu câu tủ |
+| `note` | `text` | `NULL CHECK (note IS NULL OR char_length(note) <= 2000)` | Ghi chú cá nhân |
+| `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Tự động cập nhật qua trigger |
+
+- **Unique & Indexes:** `UNIQUE (user_id, question_id)`, `(user_id, quiz_id)`, partial index `(user_id, updated_at DESC) WHERE is_bookmarked = true`.
+- **RLS & GRANT:** Bật RLS chỉ cho phép `user_id = auth.uid()`; `REVOKE ALL` từ `anon`; `GRANT ALL TO service_role`; `GRANT SELECT, INSERT, UPDATE, DELETE TO authenticated`.
+
+
+---
+
+## Bổ sung Đợt 2/3 — Chia sẻ nhóm (`visibility`, `share_code`, `quiz_access_grants`) — `014_share_groups_mixer_export.sql`
+
+### Cột bổ sung trên `public.quizzes`
+- `visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'unlisted', 'public'))` — đồng bộ từ `is_public = true` sang `'public'`, giữ tương thích ngược với cột `is_public`.
+- `share_code VARCHAR(12) UNIQUE NULL` — mã mời 6 ký tự dễ đọc (loại bỏ `0/O/1/I`) được sinh tự động khi bật `unlisted` hoặc `public`.
+
+### Bảng mới `public.quiz_access_grants`
+Lưu quyền truy cập các bộ đề `unlisted`/`public` mà người dùng đã tham gia bằng mã hoặc link mời (`/join?code=...`):
+- `user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE`
+- `quiz_id UUID NOT NULL REFERENCES public.quizzes(id) ON DELETE CASCADE`
+- `granted_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+- `PRIMARY KEY (user_id, quiz_id)`
+- **RLS & Grants:** Bật RLS (`user_id = auth.uid()`), `GRANT ALL TO service_role`, `GRANT SELECT, INSERT, DELETE TO authenticated`.
+- **Cập nhật RLS `SELECT`** của `public.quizzes` và `public.questions`: cho phép truy cập nếu là chủ sở hữu, `is_public = true` (`visibility = 'public'`), HOẶC có bản ghi tương ứng trong `public.quiz_access_grants`.
+
+
+---
+
+## Bổ sung Đợt 3/3 — Theo dõi lượt gọi Gemini (`ai_usage_logs`) — `015_ai_usage_logs.sql`
+
+### Bảng mới `public.ai_usage_logs`
+Ghi nhận nhẹ mọi lượt gọi Gemini thật (không ghi khi trúng cache DB) để theo dõi ngưỡng Free Tier và top người dùng AI:
+- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
+- `user_id UUID NULL REFERENCES auth.users(id) ON DELETE SET NULL`
+- `action TEXT NOT NULL CHECK (action IN ('extract_exam', 'generate_theory', 'grade_batch', 'explain', 'cheat_sheet'))`
+- `model_name TEXT NOT NULL`
+- `status TEXT NOT NULL CHECK (status IN ('success', 'rate_limited', 'error'))`
+- `input_tokens INTEGER NULL`
+- `output_tokens INTEGER NULL`
+- `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+- **Indexes:** `(created_at DESC)`, `(user_id, created_at DESC)`.
+- **RLS & Grants:** Bật RLS (`public.is_admin()`), `GRANT ALL TO service_role`, `GRANT SELECT TO authenticated`.
+
+
+---
+
+## Bổ sung Học nhóm tương tác — Live Quiz Battle & Mẹo nhớ cộng đồng (`016_live_battle_and_mnemonics.sql`)
+
+### 1. Live Quiz Battle
+- **`public.battle_rooms`**: `id`, `room_code VARCHAR(8) UNIQUE`, `quiz_id`, `host_user_id`, `status` (`waiting` | `in_progress` | `finished`), `question_ids JSONB`, `current_question_index`, `time_per_question_sec` (10–60s), `question_started_at`, `created_at`.
+- **`public.battle_participants`**: `PRIMARY KEY (room_id, user_id)`, `display_name`, `score`, `correct_count`, `joined_at`.
+- **`public.battle_answers`**: `id`, `room_id`, `user_id`, `question_id`, `selected_answer`, `is_correct`, `time_taken_ms`, `points_earned`, `created_at`, `UNIQUE (room_id, user_id, question_id)`.
+- **Realtime:** Bật `supabase_realtime` publication cho `public.battle_rooms` và `public.battle_participants`.
+- **RLS & Grants:** Bật RLS trên cả 3 bảng (người trong phòng hoặc host được `SELECT`; mọi ghi điểm/chuyển câu đi qua Backend `service_role`), `GRANT ALL` cho `service_role` và `GRANT SELECT, INSERT, UPDATE, DELETE` cho `authenticated`.
+
+### 2. Mẹo nhớ cộng đồng (Mnemonics)
+- **`public.question_mnemonics`**: `id`, `quiz_id`, `question_id`, `user_id`, `author_name`, `content` (3–500 ký tự), `upvotes_count`, `created_at`.
+- **`public.mnemonic_upvotes`**: `PRIMARY KEY (mnemonic_id, user_id)`, `created_at`.
+- **RLS & Grants:** Bật RLS (user có quyền xem bộ đề được `SELECT`; chỉ tác giả hoặc Admin được `DELETE`), `GRANT ALL` cho `service_role` và `GRANT SELECT, INSERT, UPDATE, DELETE` cho `authenticated`.
+
+
+---
+
+## Bổ sung Đồng hồ Pomodoro & Lưu nháp Offline (`017_pomodoro_and_offline_sync.sql`)
+
+### 1. `public.study_focus_sessions`
+- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
+- `user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE`
+- `quiz_id UUID NULL REFERENCES public.quizzes(id) ON DELETE SET NULL`
+- `duration_minutes INTEGER NOT NULL CHECK (duration_minutes BETWEEN 1 AND 180)`
+- `mode TEXT NOT NULL DEFAULT 'pomodoro' CHECK (mode IN ('pomodoro', 'custom'))`
+- `client_event_id VARCHAR(64) NULL` — chống ghi trùng khi đồng bộ offline (`UNIQUE (user_id, client_event_id)`).
+- `completed_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+- Index: `(user_id, completed_at DESC)`.
+
+### 2. `public.sync_processed_events`
+- `PRIMARY KEY (user_id, client_event_id)`
+- `event_type TEXT NOT NULL CHECK (event_type IN ('flashcard_review', 'focus_session', 'annotation'))`
+- `processed_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+- Đảm bảo `POST /api/sync/batch` mang tính **idempotent** (không tính lặp SM-2 hoặc tạo trùng phiên Pomodoro khi mạng chập chờn).
+- **RLS & Grants:** Bật RLS (`user_id = auth.uid()`), `GRANT ALL` cho `service_role` và `GRANT SELECT, INSERT, UPDATE, DELETE` cho `authenticated` trên cả 2 bảng.

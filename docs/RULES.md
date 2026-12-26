@@ -118,3 +118,23 @@
 2. Trong mọi báo cáo kết quả cho người dùng, phải ghi rõ hai mục:
    - **Đã verify**: liệt kê lệnh đã chạy và kết quả pass.
    - **Chưa verify**: nêu rõ phần nào chưa chạy được (nếu có) và lý do cụ thể (ví dụ: chưa có biến môi trường Supabase/Gemini thật để chạy E2E).
+
+
+---
+
+## 8. Quy tắc Đa ngôn ngữ (i18n) — Bắt buộc
+
+1. **Cấm hardcode chuỗi giao diện (UI text):**
+   - Tuyệt đối KHÔNG viết trực tiếp chuỗi giao diện tiếng Việt/tiếng Anh trong bất kỳ file `.tsx` / `.ts` nào thuộc `frontend/src/app` và `frontend/src/components` (bao gồm tiêu đề, nút bấm, tab, badge, placeholder, tooltip, `aria-label`, toast, modal xác nhận, nhãn enum loại câu hỏi/trạng thái).
+2. **Nguồn duy nhất (2 file JSON):**
+   - Mọi chuỗi hiển thị giao diện BẮT BUỘC đặt trong đúng 2 file:
+     - `frontend/src/locales/vi.json`
+     - `frontend/src/locales/en.json`
+3. **Đồng bộ & Interpolation:**
+   - Khi thêm hoặc sửa bất kỳ tính năng nào trong tương lai, BẮT BUỘC cập nhật đồng thời đủ key ở cả `vi.json` và `en.json`, giữ khớp 100% biến interpolation (`{{count}}`, `{{name}}`...) thay vì nối chuỗi thủ công.
+   - Mọi enum/hằng số UI (`SUPPORTED_QUESTION_TYPES`, `visibility`, `difficulty`, `mode`...) chỉ lưu `labelKey` / `descriptionKey` và dịch qua `t(...)` khi render.
+4. **Phạm vi dịch:**
+   - Chỉ dịch giao diện (UI), **KHÔNG dịch** dữ liệu do người dùng tạo (tên bộ đề, nội dung câu hỏi, đáp án, ghi chú cá nhân).
+5. **Cổng kiểm tra tự động:**
+   - `frontend/src/types/i18next.d.ts` khóa kiểu key `t(...)` ở bước `npx tsc --noEmit`.
+   - `frontend/src/lib/__tests__/i18n.integrity.test.ts` tự động FAIL nếu `vi.json` / `en.json` lệch key/biến hoặc còn bất kỳ chuỗi có dấu tiếng Việt nào bị hardcode trong `frontend/src/app/**/*.tsx` và `frontend/src/components/**/*.tsx`.

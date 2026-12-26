@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState, type ChangeEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { MathContent } from "@/components/MathContent";
 import {
   IconAlertTriangle,
@@ -25,7 +26,7 @@ import {
   shouldShowSubQuestionsEditor,
 } from "@/lib/quiz-editor-utils";
 import {
-  QUESTION_TYPE_LABELS,
+  ALL_QUESTION_TYPES,
   type QuestionType,
   type QuizMode,
 } from "@/types/quiz.schema";
@@ -35,6 +36,7 @@ function hasLatexSyntax(text: string): boolean {
 }
 
 export default function QuizEditorPage() {
+  const { t, i18n } = useTranslation();
   const params = useParams<{ id: string }>();
   const id = typeof params?.id === "string" ? params.id : "";
 
@@ -136,11 +138,14 @@ export default function QuizEditorPage() {
   }, [saveDraft]);
 
   const formattedSavedTime = lastSavedAt
-    ? new Date(lastSavedAt).toLocaleTimeString("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
+    ? new Date(lastSavedAt).toLocaleTimeString(
+        i18n.language === "en" ? "en-US" : "vi-VN",
+        {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        },
+      )
     : null;
 
   function handleConfirmClearExplanations() {
@@ -199,7 +204,7 @@ export default function QuizEditorPage() {
           <div className="h-10 w-full animate-pulse rounded-xl bg-foreground/5" />
           <div className="h-24 w-full animate-pulse rounded-xl bg-foreground/5" />
           <p className="sr-only">
-            Đang tải dữ liệu bộ đề và danh sách câu hỏi...
+            {t("editor.loadingSr")}
           </p>
         </div>
       </main>
@@ -210,16 +215,16 @@ export default function QuizEditorPage() {
   if (isError) {
     return (
       <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        <h1 className="text-xl font-semibold text-foreground">Biên tập bộ đề</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("editor.pageTitleFallback")}</h1>
         <div
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-5 space-y-3"
         >
           <p className="text-sm font-medium text-red-700">
-            Không thể tải dữ liệu bộ đề
+            {t("editor.loadErrorTitle")}
           </p>
           <p className="text-sm text-red-700">
-            {error?.message ?? "Đã xảy ra lỗi không xác định."}
+            {error?.message ?? t("editor.unknownError")}
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -228,13 +233,13 @@ export default function QuizEditorPage() {
               className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
             >
               <IconRefresh className="size-4" />
-              Thử lại
+              {t("common.retry")}
             </button>
             <Link
               href="/upload"
               className="inline-flex h-9 items-center rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
             >
-              Quay lại trang tải tài liệu
+              {t("editor.backToUpload")}
             </Link>
           </div>
         </div>
@@ -246,20 +251,19 @@ export default function QuizEditorPage() {
   if (isNotFound) {
     return (
       <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        <h1 className="text-xl font-semibold text-foreground">Biên tập bộ đề</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("editor.pageTitleFallback")}</h1>
         <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-3">
           <p className="text-base font-medium text-foreground">
-            Không tìm thấy bản nháp bóc tách hoặc bộ đề này
+            {t("editor.notFoundTitle")}
           </p>
           <p className="text-sm text-muted">
-            Bạn có thể tải lên một tài liệu mới để hệ thống tự động bóc tách câu
-            hỏi.
+            {t("editor.notFoundDesc")}
           </p>
           <Link
             href="/upload"
             className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
           >
-            Tải tài liệu mới
+            {t("editor.uploadNewDoc")}
           </Link>
         </div>
       </main>
@@ -278,27 +282,32 @@ export default function QuizEditorPage() {
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold text-foreground">
             {sourceMode === "extraction_job"
-              ? "Duyệt & hoàn thiện bộ đề"
-              : "Chỉnh sửa bộ đề"}
+              ? t("editor.titleReview")
+              : t("editor.titleEdit")}
           </h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums">
-            <span className="text-muted">{questions.length} câu hỏi</span>
+            <span className="text-muted">
+              {t("common.questionsCount", { count: questions.length })}
+            </span>
             {needsReviewCount > 0 ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-700">
                 <IconAlertTriangle className="size-3.5" />
-                {needsReviewCount} cần kiểm tra
+                {t("editor.needsReviewBadge", { count: needsReviewCount })}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
                 <IconCheckCircle className="size-3.5" />
-                Đã kiểm tra đủ
+                {t("editor.allReviewedBadge")}
               </span>
             )}
             {isDirty ? (
-              <span className="text-amber-700 font-medium">· Có thay đổi chưa lưu</span>
+              <span className="text-amber-700 font-medium">· {t("editor.unsavedChanges")}</span>
             ) : formattedSavedTime ? (
               <span className="text-emerald-700">
-                · {restoredFromDraft ? "Đã khôi phục bản nháp" : "Đã lưu nháp"} lúc {formattedSavedTime}
+                ·{" "}
+                {restoredFromDraft
+                  ? t("editor.restoredDraftAt", { time: formattedSavedTime })
+                  : t("editor.savedDraftAt", { time: formattedSavedTime })}
               </span>
             ) : null}
             {restoredFromDraft ? (
@@ -307,7 +316,7 @@ export default function QuizEditorPage() {
                 onClick={discardLocalDraft}
                 className="cursor-pointer text-muted underline underline-offset-2 hover:text-foreground"
               >
-                Khôi phục bản gốc
+                {t("editor.restoreOriginal")}
               </button>
             ) : null}
           </div>
@@ -334,14 +343,14 @@ export default function QuizEditorPage() {
                   isPublic ? "bg-emerald-500" : "bg-zinc-400"
                 }`}
               />
-              {isPublic ? "Đang công khai" : "Riêng tư · Công khai"}
+              {isPublic ? t("editor.visibilityPublic") : t("editor.visibilityPrivateAction")}
             </button>
           ) : null}
           <Link
-            href="/quizzes"
+            href={quizId || publishedQuizId ? `/quizzes/${quizId ?? publishedQuizId}` : "/quizzes"}
             className="inline-flex h-9 shrink-0 items-center rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
-            Thư viện
+            {quizId || publishedQuizId ? t("editor.backToQuiz") : t("editor.libraryLink")}
           </Link>
         </div>
       </header>
@@ -364,8 +373,8 @@ export default function QuizEditorPage() {
         >
           <p className="text-sm font-medium text-foreground">
             {isPublishing
-              ? "Đang kiểm tra schema và lưu bộ đề vào cơ sở dữ liệu..."
-              : "Đang nén ảnh sang .webp và tải lên kho lưu trữ bảo mật..."}
+              ? t("editor.publishingProgress")
+              : t("editor.uploadingImageProgress")}
           </p>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
             <div className="h-1.5 w-2/3 animate-pulse rounded-full bg-primary" />
@@ -380,13 +389,13 @@ export default function QuizEditorPage() {
         >
           <div className="flex items-center gap-2 text-sm font-medium text-emerald-700">
             <IconCheckCircle className="size-4 shrink-0" />
-            Đã lưu bộ đề thành công! Bạn có thể bắt đầu luyện tập ngay.
+            {t("editor.publishSuccess")}
           </div>
           <Link
             href={`/study/${publishedQuizId}`}
             className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
           >
-            Mở màn hình làm bài
+            {t("editor.openStudyScreen")}
           </Link>
         </div>
       ) : null}
@@ -402,7 +411,7 @@ export default function QuizEditorPage() {
             onClick={clearImageUploadError}
             className="shrink-0 cursor-pointer text-xs font-medium underline underline-offset-2"
           >
-            Đóng
+            {t("common.close")}
           </button>
         </div>
       ) : null}
@@ -412,7 +421,7 @@ export default function QuizEditorPage() {
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-2.5"
         >
-          <p className="text-sm font-medium text-red-700">Lỗi khi lưu bộ đề</p>
+          <p className="text-sm font-medium text-red-700">{t("editor.publishErrorTitle")}</p>
           <p className="text-sm text-red-700">{publishMutationError.message}</p>
           <button
             type="button"
@@ -420,7 +429,7 @@ export default function QuizEditorPage() {
             className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
           >
             <IconRefresh className="size-3.5" />
-            Thử lại
+            {t("common.retry")}
           </button>
         </div>
       ) : null}
@@ -436,8 +445,8 @@ export default function QuizEditorPage() {
         >
           <p className="text-sm font-semibold">
             {needsMissingAnswerConfirmation
-              ? "Cảnh báo trước khi xuất bản"
-              : "Vui lòng sửa các lỗi sau trước khi lưu"}
+              ? t("editor.publishWarningTitle")
+              : t("editor.publishValidationErrorTitle")}
           </p>
           <ul className="list-disc pl-5 text-sm space-y-1">
             {publishErrors.map((msg, idx) => (
@@ -451,7 +460,7 @@ export default function QuizEditorPage() {
                 onClick={() => setFilter("needs_review")}
                 className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
               >
-                Lọc câu cần kiểm tra
+                {t("editor.filterNeedsReviewBtn")}
               </button>
               <button
                 type="button"
@@ -459,7 +468,7 @@ export default function QuizEditorPage() {
                 onClick={() => void publishQuiz({ confirmMissingAnswers: true })}
                 className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
               >
-                Vẫn lưu bộ đề (đánh dấu cần kiểm tra)
+                {t("editor.publishAnywayBtn")}
               </button>
             </div>
           ) : null}
@@ -482,14 +491,14 @@ export default function QuizEditorPage() {
               id="quiz-metadata-heading"
               className="text-sm font-semibold text-foreground"
             >
-              Thông tin bộ đề
+              {t("editor.metadataTitle")}
             </h2>
             {!metadataExpanded ? (
               <p className="mt-0.5 truncate text-xs text-muted">
-                {metadata.title || "Chưa đặt tiêu đề"}
+                {metadata.title || t("editor.untitled")}
                 {metadata.subject_tag ? ` · ${metadata.subject_tag}` : ""}
                 {metadata.default_time_limit
-                  ? ` · ${Math.round(metadata.default_time_limit / 60)} phút`
+                  ? ` · ${t("editor.minutesShort", { count: Math.round(metadata.default_time_limit / 60) })}`
                   : ""}
               </p>
             ) : null}
@@ -508,7 +517,7 @@ export default function QuizEditorPage() {
                 htmlFor="quiz-title"
                 className="block text-xs font-medium text-muted"
               >
-                Tiêu đề bộ đề *
+                {t("editor.titleLabel")}
               </label>
               <input
                 id="quiz-title"
@@ -516,7 +525,7 @@ export default function QuizEditorPage() {
                 required
                 value={metadata.title}
                 onChange={(e) => updateMetadata({ title: e.target.value })}
-                placeholder="Ví dụ: Đề ôn tập Giải tích chương 1"
+                placeholder={t("editor.titlePlaceholder")}
                 className="h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
               />
             </div>
@@ -526,14 +535,14 @@ export default function QuizEditorPage() {
                 htmlFor="quiz-subject"
                 className="block text-xs font-medium text-muted"
               >
-                Môn học / Chủ đề
+                {t("editor.subjectLabel")}
               </label>
               <input
                 id="quiz-subject"
                 type="text"
                 value={metadata.subject_tag}
                 onChange={(e) => updateMetadata({ subject_tag: e.target.value })}
-                placeholder="Ví dụ: Toán học"
+                placeholder={t("editor.subjectPlaceholder")}
                 className="h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
               />
             </div>
@@ -543,7 +552,7 @@ export default function QuizEditorPage() {
                 htmlFor="quiz-mode"
                 className="block text-xs font-medium text-muted"
               >
-                Chế độ mặc định
+                {t("editor.defaultModeLabel")}
               </label>
               <select
                 id="quiz-mode"
@@ -553,8 +562,8 @@ export default function QuizEditorPage() {
                 }
                 className="h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm text-foreground outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
               >
-                <option value="practice">Luyện tập (Practice)</option>
-                <option value="exam">Thi thử (Exam)</option>
+                <option value="practice">{t("editor.modePractice")}</option>
+                <option value="exam">{t("editor.modeExam")}</option>
               </select>
             </div>
 
@@ -563,7 +572,7 @@ export default function QuizEditorPage() {
                 htmlFor="quiz-time-limit"
                 className="block text-xs font-medium text-muted"
               >
-                Thời gian (phút)
+                {t("editor.timeLimitLabel")}
               </label>
               <input
                 id="quiz-time-limit"
@@ -581,7 +590,7 @@ export default function QuizEditorPage() {
                     }
                   }
                 }}
-                placeholder="Không giới hạn"
+                placeholder={t("editor.noTimeLimitPlaceholder")}
                 className="h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
               />
             </div>
@@ -591,14 +600,14 @@ export default function QuizEditorPage() {
                 htmlFor="quiz-description"
                 className="block text-xs font-medium text-muted"
               >
-                Mô tả ngắn
+                {t("editor.descriptionLabel")}
               </label>
               <input
                 id="quiz-description"
                 type="text"
                 value={metadata.description}
                 onChange={(e) => updateMetadata({ description: e.target.value })}
-                placeholder="Phạm vi kiến thức..."
+                placeholder={t("editor.descriptionPlaceholder")}
                 className="h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
               />
             </div>
@@ -611,7 +620,7 @@ export default function QuizEditorPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div
             role="tablist"
-            aria-label="Bộ lọc câu hỏi"
+            aria-label={t("editor.filterTablistAria")}
             className="inline-flex rounded-lg border border-border bg-surface p-0.5"
           >
             <button
@@ -625,7 +634,7 @@ export default function QuizEditorPage() {
                   : "text-muted hover:text-foreground"
               }`}
             >
-              Tất cả ({questions.length})
+              {t("editor.filterAll", { count: questions.length })}
             </button>
             <button
               type="button"
@@ -638,7 +647,7 @@ export default function QuizEditorPage() {
                   : "text-muted hover:text-foreground"
               }`}
             >
-              Cần kiểm tra ({needsReviewCount})
+              {t("editor.filterNeedsReview", { count: needsReviewCount })}
             </button>
           </div>
 
@@ -650,14 +659,14 @@ export default function QuizEditorPage() {
                   onClick={handleMergeSelected}
                   className="cursor-pointer font-semibold text-primary hover:underline"
                 >
-                  Gộp thành 1 câu Tự luận ({selectedForMerge.length})
+                  {t("editor.mergeSelectedBtn", { count: selectedForMerge.length })}
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedForMerge([])}
                   className="cursor-pointer text-muted hover:text-foreground"
                 >
-                  Hủy
+                  {t("common.cancel")}
                 </button>
               </div>
             ) : null}
@@ -666,21 +675,21 @@ export default function QuizEditorPage() {
               confirmClearExplanations ? (
                 <div className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs">
                   <span className="font-medium text-red-700 tabular-nums">
-                    Xóa {explanationCount} giải thích?
+                    {t("editor.confirmClearExplanationsPrompt", { count: explanationCount })}
                   </span>
                   <button
                     type="button"
                     onClick={handleConfirmClearExplanations}
                     className="cursor-pointer rounded bg-red-600 px-2 py-0.5 font-medium text-white transition-colors hover:bg-red-700"
                   >
-                    Xác nhận
+                    {t("editor.confirmBtn")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearExplanations(false)}
                     className="cursor-pointer rounded px-1.5 py-0.5 text-red-700 transition-colors hover:bg-red-100"
                   >
-                    Hủy
+                    {t("common.cancel")}
                   </button>
                 </div>
               ) : (
@@ -690,7 +699,7 @@ export default function QuizEditorPage() {
                   className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border-strong bg-surface px-2.5 text-xs font-medium text-rose-700 tabular-nums transition-colors hover:border-red-200 hover:bg-red-50"
                 >
                   <IconTrash className="size-3.5" />
-                  Xóa hết giải thích ({explanationCount})
+                  {t("editor.clearAllExplanationsBtn", { count: explanationCount })}
                 </button>
               )
             ) : null}
@@ -704,12 +713,12 @@ export default function QuizEditorPage() {
                 {allCollapsed ? (
                   <>
                     <IconChevronDown className="size-3.5" />
-                    Mở tất cả
+                    {t("editor.expandAll")}
                   </>
                 ) : (
                   <>
                     <IconChevronUp className="size-3.5" />
-                    Thu gọn tất cả
+                    {t("editor.collapseAll")}
                   </>
                 )}
               </button>
@@ -721,20 +730,20 @@ export default function QuizEditorPage() {
               className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border-strong bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
             >
               <IconPlus className="size-3.5" />
-              Thêm câu
+              {t("editor.addQuestionShort")}
             </button>
 
             <button
               type="button"
               onClick={() => saveDraft()}
-              title="Lưu nháp (Ctrl+S)"
+              title={t("editor.saveDraftTooltip")}
               className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
                 isDirty
                   ? "border-primary bg-primary-light text-primary hover:bg-primary/15"
                   : "border-border-strong bg-surface text-foreground hover:bg-button-hover"
               }`}
             >
-              {isDirty ? "Lưu nháp *" : "Đã lưu nháp"}
+              {isDirty ? t("editor.saveDraftDirty") : t("editor.draftSavedBtn")}
             </button>
 
             <button
@@ -743,7 +752,7 @@ export default function QuizEditorPage() {
               onClick={() => void publishQuiz({ confirmMissingAnswers: false })}
               className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-60"
             >
-              {isPublishing ? "Đang lưu..." : "Xuất bản bộ đề"}
+              {isPublishing ? t("editor.savingBtn") : t("editor.publishBtn")}
             </button>
           </div>
         </div>
@@ -751,13 +760,13 @@ export default function QuizEditorPage() {
 
       {/* Nội dung chính 2 cột trên màn hình rộng: danh sách câu hỏi + mục lục nhảy nhanh */}
       <div className="flex items-start gap-6">
-        <section aria-label="Danh sách câu hỏi" className="min-w-0 flex-1 space-y-3">
+        <section aria-label={t("editor.questionListAria")} className="min-w-0 flex-1 space-y-3">
         {filteredQuestions.length === 0 ? (
           <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-3">
             {questions.length === 0 ? (
               <>
                 <p className="text-sm font-medium text-foreground">
-                  Bộ đề chưa có câu hỏi nào
+                  {t("editor.noQuestionsYet")}
                 </p>
                 <button
                   type="button"
@@ -765,20 +774,20 @@ export default function QuizEditorPage() {
                   className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
                 >
                   <IconPlus className="size-4" />
-                  Thêm câu hỏi đầu tiên
+                  {t("editor.addFirstQuestion")}
                 </button>
               </>
             ) : (
               <>
                 <p className="text-sm font-medium text-foreground">
-                  Không còn câu hỏi nào cần kiểm tra!
+                  {t("editor.noNeedsReviewLeft")}
                 </p>
                 <button
                   type="button"
                   onClick={() => setFilter("all")}
                   className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
                 >
-                  Xem tất cả {questions.length} câu hỏi
+                  {t("editor.viewAllQuestions", { count: questions.length })}
                 </button>
               </>
             )}
@@ -812,7 +821,7 @@ export default function QuizEditorPage() {
                 q.question_type === "long_answer" && subCount > 0
                   ? isMissingAnswer
                     ? ""
-                    : `Đủ ${subCount} ý con`
+                    : t("editor.subQuestionsComplete", { count: subCount })
                   : q.question_type === "short_answer" ||
                       q.question_type === "long_answer"
                     ? q.correct_answers.join("; ")
@@ -842,8 +851,8 @@ export default function QuizEditorPage() {
                         aria-expanded={!isCollapsed}
                         aria-label={
                           isCollapsed
-                            ? `Mở rộng câu ${q.order_index}`
-                            : `Thu gọn câu ${q.order_index}`
+                            ? t("editor.expandQuestionAria", { index: q.order_index })
+                            : t("editor.collapseQuestionAria", { index: q.order_index })
                         }
                         className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-button-hover hover:text-foreground"
                       >
@@ -858,24 +867,24 @@ export default function QuizEditorPage() {
                         type="checkbox"
                         checked={selectedForMerge.includes(q.local_id)}
                         onChange={() => toggleSelectForMerge(q.local_id)}
-                        title="Chọn để gộp thành 1 câu Tự luận có tình huống"
-                        aria-label={`Chọn câu ${q.order_index} để gộp`}
+                        title={t("editor.selectForMergeTitle")}
+                        aria-label={t("editor.selectForMergeAria", { index: q.order_index })}
                         className="size-3.5 shrink-0 cursor-pointer accent-primary"
                       />
 
                       <span className="inline-flex h-6 shrink-0 items-center rounded-md bg-background px-2 font-semibold tabular-nums text-foreground">
-                        Câu {q.order_index}
+                        {t("editor.questionNumber", { index: q.order_index })}
                       </span>
 
                       {isMissingAnswer ? (
                         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 font-medium text-red-700">
                           <IconAlertTriangle className="size-3" />
-                          Thiếu đáp án
+                          {t("editor.missingAnswerBadge")}
                         </span>
                       ) : flagged ? (
                         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
                           <IconAlertTriangle className="size-3" />
-                          Cần kiểm tra
+                          {t("editor.needsReviewLabel")}
                         </span>
                       ) : null}
 
@@ -888,14 +897,14 @@ export default function QuizEditorPage() {
                           }`}
                         >
                           {q.confidence_level === "low"
-                            ? "Tin cậy thấp"
-                            : "Tin cậy vừa"}
+                            ? t("editor.confidenceLow")
+                            : t("editor.confidenceMedium")}
                         </span>
                       ) : null}
 
                       {q.source_page ? (
                         <span className="hidden shrink-0 text-muted sm:inline">
-                          Tr. {q.source_page}
+                          {t("editor.sourcePageShort", { page: q.source_page })}
                         </span>
                       ) : null}
 
@@ -905,7 +914,7 @@ export default function QuizEditorPage() {
                           onClick={() => toggleCollapse(q.local_id)}
                           className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm text-foreground hover:text-primary"
                         >
-                          {q.stem.trim() || "(Chưa nhập nội dung câu hỏi)"}
+                          {q.stem.trim() || t("editor.emptyStemPlaceholder")}
                         </button>
                       ) : null}
                     </div>
@@ -920,15 +929,15 @@ export default function QuizEditorPage() {
                           }`}
                         >
                           {isMissingAnswer
-                            ? (validation.message ?? "Thiếu đáp án")
+                            ? (validation.message ?? t("editor.missingAnswerBadge"))
                             : correctLabels
-                              ? `Đáp án: ${correctLabels}`
-                              : "Ổn định"}
+                              ? t("editor.answerPrefix", { labels: correctLabels })
+                              : t("editor.statusOk")}
                         </span>
                       ) : (
                         <select
                           id={`q-type-${q.local_id}`}
-                          aria-label={`Loại câu hỏi câu ${q.order_index}`}
+                          aria-label={t("editor.questionTypeAria", { index: q.order_index })}
                           value={q.question_type}
                           onChange={(e) =>
                             changeQuestionType(
@@ -938,11 +947,9 @@ export default function QuizEditorPage() {
                           }
                           className="h-7 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground outline-hidden transition-colors hover:border-border-strong focus:border-focus"
                         >
-                          {(
-                            Object.keys(QUESTION_TYPE_LABELS) as QuestionType[]
-                          ).map((typeKey) => (
+                          {ALL_QUESTION_TYPES.map((typeKey) => (
                             <option key={typeKey} value={typeKey}>
-                              {QUESTION_TYPE_LABELS[typeKey]}
+                              {t(`questionTypes.${typeKey}`)}
                             </option>
                           ))}
                         </select>
@@ -952,8 +959,8 @@ export default function QuizEditorPage() {
                         type="button"
                         disabled={isFirst}
                         onClick={() => moveQuestion(q.local_id, "up")}
-                        title="Đưa lên"
-                        aria-label={`Đưa câu ${q.order_index} lên`}
+                        title={t("editor.moveUpTitle")}
+                        aria-label={t("editor.moveUpAria", { index: q.order_index })}
                         className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-button-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
                       >
                         <IconChevronUp className="size-4" />
@@ -962,8 +969,8 @@ export default function QuizEditorPage() {
                         type="button"
                         disabled={isLast}
                         onClick={() => moveQuestion(q.local_id, "down")}
-                        title="Đưa xuống"
-                        aria-label={`Đưa câu ${q.order_index} xuống`}
+                        title={t("editor.moveDownTitle")}
+                        aria-label={t("editor.moveDownAria", { index: q.order_index })}
                         className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-button-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
                       >
                         <IconChevronDown className="size-4" />
@@ -971,8 +978,8 @@ export default function QuizEditorPage() {
                       <button
                         type="button"
                         onClick={() => duplicateQuestion(q.local_id)}
-                        title="Nhân bản câu hỏi"
-                        aria-label={`Nhân bản câu ${q.order_index}`}
+                        title={t("editor.duplicateTitle")}
+                        aria-label={t("editor.duplicateAria", { index: q.order_index })}
                         className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-button-hover hover:text-foreground"
                       >
                         <IconCopy className="size-3.5" />
@@ -980,8 +987,8 @@ export default function QuizEditorPage() {
                       <button
                         type="button"
                         onClick={() => deleteQuestion(q.local_id)}
-                        title="Xóa câu hỏi"
-                        aria-label={`Xóa câu ${q.order_index}`}
+                        title={t("editor.deleteQuestionTitle")}
+                        aria-label={t("editor.deleteQuestionAria", { index: q.order_index })}
                         className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700"
                       >
                         <IconTrash className="size-3.5" />
@@ -994,13 +1001,13 @@ export default function QuizEditorPage() {
                     <div className="border-t border-border px-4 py-4 space-y-4">
                       {isMissingAnswer && validation.message ? (
                         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                          <strong>Thiếu đáp án:</strong> {validation.message}
+                          <strong>{t("editor.missingAnswerPrefix")}</strong> {validation.message}
                         </div>
                       ) : null}
 
                       {q.review_reason ? (
                         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                          <strong>Ghi chú kiểm tra:</strong> {q.review_reason}
+                          <strong>{t("editor.reviewNotePrefix")}</strong> {q.review_reason}
                         </div>
                       ) : null}
 
@@ -1016,7 +1023,7 @@ export default function QuizEditorPage() {
                               htmlFor={`q-context-${q.local_id}`}
                               className="text-xs font-semibold text-primary"
                             >
-                              Tình huống / Ngữ cảnh chung (Scenario)
+                              {t("editor.scenarioLabel")}
                             </label>
                             <button
                               type="button"
@@ -1032,7 +1039,7 @@ export default function QuizEditorPage() {
                               }}
                               className="cursor-pointer text-xs font-medium text-rose-700 hover:underline"
                             >
-                              Xóa tình huống
+                              {t("editor.removeScenario")}
                             </button>
                           </div>
                           <textarea
@@ -1045,7 +1052,7 @@ export default function QuizEditorPage() {
                                 context_text: e.target.value,
                               }))
                             }
-                            placeholder="Nhập nguyên văn đoạn tình huống (Scenario) và bản dịch nếu có..."
+                            placeholder={t("editor.scenarioPlaceholder")}
                             className="w-full rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                           />
                         </div>
@@ -1057,7 +1064,7 @@ export default function QuizEditorPage() {
                           htmlFor={`q-stem-${q.local_id}`}
                           className="sr-only"
                         >
-                          Nội dung câu hỏi {q.order_index}
+                          {t("editor.stemSrLabel", { index: q.order_index })}
                         </label>
                         <textarea
                           id={`q-stem-${q.local_id}`}
@@ -1069,13 +1076,13 @@ export default function QuizEditorPage() {
                               stem: e.target.value,
                             }))
                           }
-                          placeholder="Nhập nội dung câu hỏi (hỗ trợ Markdown & LaTeX $...$)..."
+                          placeholder={t("editor.stemPlaceholder")}
                           className="w-full rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                         />
                         {showStemPreview && q.stem.trim() ? (
                           <div className="rounded-lg bg-background px-3 py-2 text-sm">
                             <span className="mb-0.5 block text-[11px] font-medium text-muted">
-                              Xem trước LaTeX
+                              {t("editor.latexPreviewLabel")}
                             </span>
                             <MathContent content={q.stem} />
                           </div>
@@ -1088,12 +1095,12 @@ export default function QuizEditorPage() {
                           {q.preview_image_url ? (
                             <img
                               src={q.preview_image_url}
-                              alt={`Ảnh minh họa câu ${q.order_index}`}
+                              alt={t("editor.imageAlt", { index: q.order_index })}
                               className="max-h-52 rounded-lg border border-border object-contain"
                             />
                           ) : (
                             <p className="text-xs text-muted break-all">
-                              Đã đính kèm ảnh: {q.image_url}
+                              {t("editor.imageAttached", { url: q.image_url })}
                             </p>
                           )}
                           <button
@@ -1101,7 +1108,7 @@ export default function QuizEditorPage() {
                             onClick={() => void removeQuestionImage(q.local_id)}
                             className="h-7 cursor-pointer rounded-md px-2 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-500/10"
                           >
-                            Xóa ảnh
+                            {t("editor.removeImage")}
                           </button>
                         </div>
                       ) : null}
@@ -1111,7 +1118,7 @@ export default function QuizEditorPage() {
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-medium text-muted">
-                              Đáp án trả lời ngắn chấp nhận được (giữ nguyên dấu `;` trong câu)
+                              {t("editor.shortAnswerLabel")}
                             </span>
                             <button
                               type="button"
@@ -1127,7 +1134,7 @@ export default function QuizEditorPage() {
                               className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-primary transition-colors hover:bg-primary-light"
                             >
                               <IconPlus className="size-3.5" />
-                              Thêm đáp án chấp nhận khác
+                              {t("editor.addAcceptedAnswer")}
                             </button>
                           </div>
 
@@ -1164,8 +1171,8 @@ export default function QuizEditorPage() {
                                   }}
                                   placeholder={
                                     ansIdx === 0
-                                      ? "Nhập đáp án đúng..."
-                                      : `Đáp án chấp nhận khác #${ansIdx + 1}...`
+                                      ? t("editor.shortAnswerPlaceholderFirst")
+                                      : t("editor.shortAnswerPlaceholderOther", { index: ansIdx + 1 })
                                   }
                                   className={`h-9 min-w-0 flex-1 rounded-lg border bg-surface px-3 text-sm text-foreground outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus ${
                                     isMissingAnswer &&
@@ -1188,7 +1195,7 @@ export default function QuizEditorPage() {
                                           ),
                                       }))
                                     }
-                                    aria-label={`Xóa đáp án #${ansIdx + 1}`}
+                                    aria-label={t("editor.deleteAnswerAria", { index: ansIdx + 1 })}
                                     className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700"
                                   >
                                     <IconTrash className="size-3.5" />
@@ -1206,7 +1213,7 @@ export default function QuizEditorPage() {
                                 htmlFor={`q-long-ans-${q.local_id}`}
                                 className="block text-xs font-medium text-muted"
                               >
-                                Đáp án mẫu / Ý chính trả lời dài
+                                {t("editor.longAnswerLabel")}
                               </label>
                               <textarea
                                 id={`q-long-ans-${q.local_id}`}
@@ -1218,7 +1225,7 @@ export default function QuizEditorPage() {
                                     e.target.value.trim() ? [e.target.value] : [],
                                   )
                                 }
-                                placeholder="Nhập đáp án tự luận mẫu hoặc các ý chính cần có..."
+                                placeholder={t("editor.longAnswerPlaceholder")}
                                 className={`w-full rounded-lg border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus ${
                                   isMissingAnswer &&
                                   validation.missingFields.includes("correct_answers")
@@ -1237,7 +1244,7 @@ export default function QuizEditorPage() {
                             <div className="space-y-2">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-semibold text-foreground">
-                                  Các ý con (a, b, c, d...) ({(q.sub_questions ?? []).length})
+                                  {t("editor.subQuestionsHeading", { count: (q.sub_questions ?? []).length })}
                                 </span>
                                 <button
                                   type="button"
@@ -1245,7 +1252,7 @@ export default function QuizEditorPage() {
                                   className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-primary transition-colors hover:bg-primary-light"
                                 >
                                   <IconPlus className="size-3.5" />
-                                  Thêm ý con
+                                  {t("editor.addSubQuestion")}
                                 </button>
                               </div>
 
@@ -1263,7 +1270,7 @@ export default function QuizEditorPage() {
                                           label: e.target.value,
                                         })
                                       }
-                                      aria-label="Ký hiệu ý con"
+                                      aria-label={t("editor.subQuestionLabelAria")}
                                       className="h-8 w-12 rounded-md border border-border-strong bg-surface px-2 text-center text-xs font-semibold text-foreground"
                                     />
                                     <input
@@ -1274,7 +1281,7 @@ export default function QuizEditorPage() {
                                           prompt: e.target.value,
                                         })
                                       }
-                                      placeholder="Nội dung yêu cầu ý con..."
+                                      placeholder={t("editor.subQuestionPromptPlaceholder")}
                                       className="h-8 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2.5 text-sm text-foreground outline-hidden focus:border-focus focus:ring-2 focus:ring-focus"
                                     />
                                     <button
@@ -1282,7 +1289,7 @@ export default function QuizEditorPage() {
                                       onClick={() =>
                                         removeSubQuestion(q.local_id, sqIdx)
                                       }
-                                      aria-label={`Xóa ý con ${sq.label}`}
+                                      aria-label={t("editor.deleteSubQuestionAria", { label: sq.label })}
                                       className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-rose-500/10 hover:text-rose-700"
                                     >
                                       <IconTrash className="size-3.5" />
@@ -1296,7 +1303,7 @@ export default function QuizEditorPage() {
                                         answer: e.target.value,
                                       })
                                     }
-                                    placeholder={`Đáp án mẫu cho ý ${sq.label})...`}
+                                    placeholder={t("editor.subQuestionAnswerPlaceholder", { label: sq.label })}
                                     className={`w-full rounded-md border bg-surface px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted outline-hidden focus:border-focus focus:ring-2 focus:ring-focus ${
                                       !sq.answer.trim()
                                         ? "border-red-400 ring-1 ring-red-200"
@@ -1311,7 +1318,7 @@ export default function QuizEditorPage() {
                                         translation: e.target.value || null,
                                       })
                                     }
-                                    placeholder="Bản dịch tiếng Việt (tùy chọn)..."
+                                    placeholder={t("editor.subQuestionTranslationPlaceholder")}
                                     className="h-8 w-full rounded-md border border-border bg-surface px-2.5 text-xs text-muted placeholder:text-muted/70 outline-hidden focus:border-focus focus:ring-2 focus:ring-focus"
                                   />
                                 </div>
@@ -1355,7 +1362,7 @@ export default function QuizEditorPage() {
                                     onChange={() =>
                                       toggleAnswer(q.local_id, opt.id)
                                     }
-                                    aria-label={`Chọn ${opt.label} là đáp án đúng`}
+                                    aria-label={t("editor.selectCorrectOptionAria", { label: opt.label })}
                                     className="size-4 shrink-0 cursor-pointer accent-emerald-600"
                                   />
                                   <span
@@ -1377,7 +1384,7 @@ export default function QuizEditorPage() {
                                         e.target.value,
                                       )
                                     }
-                                    placeholder={`Nội dung lựa chọn ${opt.label}`}
+                                    placeholder={t("editor.optionContentPlaceholder", { label: opt.label })}
                                     className={`h-9 min-w-0 flex-1 rounded-lg border px-3 text-sm text-foreground outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus ${
                                       isChecked
                                         ? "border-emerald-200 bg-surface"
@@ -1386,7 +1393,7 @@ export default function QuizEditorPage() {
                                   />
                                   {isChecked ? (
                                     <span className="hidden shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700 sm:inline-flex">
-                                      Đúng
+                                      {t("editor.correctBadge")}
                                     </span>
                                   ) : null}
                                   <button
@@ -1395,7 +1402,7 @@ export default function QuizEditorPage() {
                                     onClick={() =>
                                       removeOption(q.local_id, opt.id)
                                     }
-                                    aria-label={`Xóa lựa chọn ${opt.label}`}
+                                    aria-label={t("editor.deleteOptionAria", { label: opt.label })}
                                     className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-30"
                                   >
                                     <IconTrash className="size-3.5" />
@@ -1418,7 +1425,7 @@ export default function QuizEditorPage() {
                               className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-primary transition-colors hover:bg-primary-light"
                             >
                               <IconPlus className="size-3.5" />
-                              Thêm lựa chọn
+                              {t("editor.addOption")}
                             </button>
                           </div>
                         </div>
@@ -1432,7 +1439,7 @@ export default function QuizEditorPage() {
                               htmlFor={`q-exp-${q.local_id}`}
                               className="text-xs font-medium text-muted"
                             >
-                              Giải thích đáp án
+                              {t("editor.explanationLabel")}
                             </label>
                             {!hasExplanation ? (
                               <button
@@ -1445,7 +1452,7 @@ export default function QuizEditorPage() {
                                 }
                                 className="cursor-pointer text-xs text-muted hover:text-foreground"
                               >
-                                Ẩn
+                                {t("editor.hideBtn")}
                               </button>
                             ) : null}
                           </div>
@@ -1459,7 +1466,7 @@ export default function QuizEditorPage() {
                                 explanation: e.target.value || null,
                               }))
                             }
-                            placeholder="Nhập giải thích chi tiết (tùy chọn)..."
+                            placeholder={t("editor.explanationPlaceholder")}
                             className="w-full rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                           />
                         </div>
@@ -1480,10 +1487,10 @@ export default function QuizEditorPage() {
                               className="sr-only"
                             />
                             {uploadingQuestionId === q.local_id
-                              ? "Đang tải ảnh..."
+                              ? t("editor.uploadingImage")
                               : q.image_url
-                                ? "Đổi ảnh"
-                                : "Thêm ảnh"}
+                                ? t("editor.changeImage")
+                                : t("editor.addImage")}
                           </label>
 
                           {q.question_type === "long_answer" &&
@@ -1503,7 +1510,7 @@ export default function QuizEditorPage() {
                               className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-medium text-muted transition-colors hover:bg-button-hover hover:text-foreground"
                             >
                               <IconPlus className="size-3.5" />
-                              Thêm tình huống
+                              {t("editor.addScenario")}
                             </button>
                           ) : null}
 
@@ -1518,7 +1525,7 @@ export default function QuizEditorPage() {
                               className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-medium text-muted transition-colors hover:bg-button-hover hover:text-foreground"
                             >
                               <IconPlus className="size-3.5" />
-                              Thêm ý con
+                              {t("editor.addSubQuestion")}
                             </button>
                           ) : null}
 
@@ -1534,7 +1541,7 @@ export default function QuizEditorPage() {
                               className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-medium text-muted transition-colors hover:bg-button-hover hover:text-foreground"
                             >
                               <IconMessageSquare className="size-3.5" />
-                              Thêm giải thích
+                              {t("editor.addExplanation")}
                             </button>
                           ) : null}
 
@@ -1548,12 +1555,12 @@ export default function QuizEditorPage() {
                             {showAnyPreview ? (
                               <>
                                 <IconEyeOff className="size-3.5" />
-                                Ẩn LaTeX
+                                {t("editor.hideLatex")}
                               </>
                             ) : (
                               <>
                                 <IconEye className="size-3.5" />
-                                Xem LaTeX
+                                {t("editor.showLatex")}
                               </>
                             )}
                           </button>
@@ -1574,7 +1581,7 @@ export default function QuizEditorPage() {
                               }
                               className="size-3.5 accent-amber-600"
                             />
-                            Cần kiểm tra lại
+                            {t("editor.needsReviewCheckbox")}
                           </label>
                         </div>
                       </div>
@@ -1590,15 +1597,15 @@ export default function QuizEditorPage() {
         {/* Mục lục câu hỏi dính bên phải (Desktop rộng) */}
         {filteredQuestions.length > 0 ? (
           <aside
-            aria-label="Mục lục câu hỏi"
+            aria-label={t("editor.tocAria")}
             className="hidden xl:block sticky top-16 w-72 shrink-0 rounded-xl border border-border bg-surface p-4 space-y-3"
           >
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-foreground">
-                Mục lục câu hỏi
+                {t("editor.tocTitle")}
               </span>
               <span className="tabular-nums text-muted">
-                {filteredQuestions.length} câu
+                {t("editor.questionsShort", { count: filteredQuestions.length })}
               </span>
             </div>
 
@@ -1612,8 +1619,11 @@ export default function QuizEditorPage() {
                       href={`#question-${q.order_index}`}
                       title={
                         navValidation.message
-                          ? `Câu ${q.order_index} — ${navValidation.message}`
-                          : `Câu ${q.order_index}`
+                          ? t("editor.tocItemWithMsg", {
+                              index: q.order_index,
+                              message: navValidation.message,
+                            })
+                          : t("editor.questionNumber", { index: q.order_index })
                       }
                       className={`inline-flex h-8 items-center justify-center rounded-lg border text-xs font-medium tabular-nums transition-colors ${
                         navValidation.status === "missing_answer"
@@ -1633,15 +1643,15 @@ export default function QuizEditorPage() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2.5 rounded-xs border border-border bg-background" />
-                Ổn định
+                {t("editor.statusOk")}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2.5 rounded-xs border border-amber-300 bg-amber-50" />
-                Cần kiểm tra
+                {t("editor.needsReviewLabel")}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="size-2.5 rounded-xs border border-red-200 bg-red-50" />
-                Thiếu đáp án
+                {t("editor.missingAnswerBadge")}
               </span>
             </div>
           </aside>
@@ -1650,7 +1660,9 @@ export default function QuizEditorPage() {
 
       <footer className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
         <span className="text-xs tabular-nums text-muted">
-          {quizId ? `Mã bộ đề: ${quizId}` : "Bản nháp chưa xuất bản"}
+          {quizId
+            ? t("editor.quizCodeLabel", { id: quizId })
+            : t("editor.unpublishedDraft")}
         </span>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1659,14 +1671,14 @@ export default function QuizEditorPage() {
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
             <IconPlus className="size-4" />
-            Thêm câu mới
+            {t("editor.addNewQuestion")}
           </button>
           <button
             type="button"
             onClick={() => saveDraft()}
             className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
-            Lưu nháp
+            {t("editor.saveDraft")}
           </button>
           <button
             type="button"
@@ -1674,7 +1686,7 @@ export default function QuizEditorPage() {
             onClick={() => void publishQuiz({ confirmMissingAnswers: false })}
             className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-60"
           >
-            {isPublishing ? "Đang lưu bộ đề..." : "Xuất bản bộ đề"}
+            {isPublishing ? t("editor.savingQuiz") : t("editor.publishBtn")}
           </button>
         </div>
       </footer>

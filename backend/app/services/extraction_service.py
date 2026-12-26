@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import httpx
@@ -11,7 +12,11 @@ import httpx
 from app.core.config import settings
 from app.core.supabase_client import get_supabase_admin_client
 from app.schemas.quiz import ExtractionResultSchema, QuestionSchema
-from app.services.gemini_client import GeminiClient, GeminiClientError
+from app.services.gemini_client import (
+    THEORY_GENERATION_SYSTEM_INSTRUCTION,
+    GeminiClient,
+    GeminiClientError,
+)
 from app.services.parsers.docx_parser import parse_docx_bytes
 from app.services.parsers.image_parser import normalize_image_bytes
 from app.services.parsers.pdf_parser import PdfChunk, parse_pdf_bytes
@@ -190,15 +195,18 @@ def merge_and_normalize_results(
     document_header_lines: list[str] | tuple[str, ...] | None = None,
     raw_text: str | None = None,
     file_name: str | None = None,
+    deduplicate_stems: bool = False,
 ) -> ExtractionResultSchema:
     """
     Gộp kết quả từ nhiều chunk, đánh số lại order_index từ 1..N,
+    tùy chọn loại bỏ câu trùng lặp (khi sinh nhiều cụm từ lý thuyết),
     và tự động set needs_review = True nếu thiếu đáp án, dưới 2 lựa chọn,
     hoặc confidence_level == 'low'.
     """
     detected_subject: str | None = None
     detected_title: str | None = None
     normalized_questions: list[QuestionSchema] = []
+    seen_stems: set[str] = set()
 
     for chunk in chunk_results:
         if not detected_subject and chunk.detected_subject:
@@ -207,6 +215,12 @@ def merge_and_normalize_results(
             detected_title = chunk.detected_title
 
         for raw_q in chunk.questions:
+            if deduplicate_stems:
+                stem_key = re.sub(r"\W+", "", raw_q.stem.lower())
+                if stem_key and stem_key in seen_stems:
+                    continue
+                if stem_key:
+                    seen_stems.add(stem_key)
             sanitized_context, sanitized_subs = sanitize_question_scenario_fields(
                 raw_q.question_type,
                 raw_q.context_text,
@@ -362,6 +376,123 @@ def _increment_profile_quota(
     ).eq("id", user_id).execute()
 
 
+QuestionCountMode = Literal["auto", "custom"]
+TheoryDifficulty = Literal["mixed", "easy", "medium", "hard"]
+
+MAX_QUESTIONS_PER_THEORY_CHUNK = 25
+
+BLOOM_DIFFICULTY_CRITERIA: dict[TheoryDifficulty, str] = {
+    "mixed": (
+        "Hỗn hợp – Chuẩn đề thi (Thang Bloom): phân bổ khoảng 30% Nhận biết "
+        "(khái niệm, định nghĩa cơ bản), 50% Hiểu & Vận dụng (so sánh, giải thích nguyên lý, "
+        "áp dụng ví dụ), và 20% Phân tích & Tình huống (case study, tìm lỗi sai, tổng hợp nhiều ý)."
+    ),
+    "easy": (
+        "Dễ – Nhận biết (Bloom Remember): hỏi trực tiếp khái niệm, định nghĩa, thuật ngữ, "
+        "liệt kê ý chính có sẵn trong tài liệu; các phương án nhiễu rõ ràng, dễ phân biệt."
+    ),
+    "medium": (
+        "Trung bình – Hiểu & Vận dụng (Bloom Understand & Apply): yêu cầu so sánh, giải thích "
+        "nguyên lý hoạt động, hoặc áp dụng kiến thức vào ví dụ cụ thể; đáp án nhiễu hợp lý."
+    ),
+    "hard": (
+        "Khó – Phân tích & Tình huống (Bloom Analyze & Evaluate): đặt bài toán hoặc tình huống "
+        "thực tế (case study), tìm lỗi sai, đánh giá hoặc tổng hợp nhiều ý; đáp án nhiễu rất sát."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class TheoryGenerationOptions:
+    """Cấu hình sinh câu hỏi tự động từ tài liệu lý thuyết."""
+
+    mode: Literal["extract_exam", "generate_from_theory"] = "extract_exam"
+    question_count_mode: QuestionCountMode = "auto"
+    question_count: int | None = None
+    question_types: tuple[str, ...] = ("single_choice", "short_answer")
+    difficulty: TheoryDifficulty = "mixed"
+    generate_cheat_sheet: bool = True
+
+
+def estimate_auto_question_count(
+    *,
+    total_pages: int = 1,
+    word_count: int = 0,
+) -> int:
+    """
+    Ước lượng số câu hỏi hợp lý cho chế độ Tự động theo độ dài tài liệu:
+    ~4 câu mỗi trang lý thuyết (hoặc ~1 câu mỗi 120 từ), kẹp trong khoảng [8, 60].
+    """
+    page_based = max(1, int(total_pages)) * 4
+    word_based = round(max(0, int(word_count)) / 120) if word_count > 0 else 0
+    raw = max(page_based, word_based) if word_based > 0 else page_based
+    return max(8, min(60, raw))
+
+
+def allocate_chunk_question_targets(
+    total_target: int,
+    num_chunks: int,
+) -> list[int]:
+    """Phân bổ đều số câu cần sinh cho từng cụm chunk sao cho tổng khớp total_target."""
+    safe_chunks = max(1, num_chunks)
+    safe_total = max(safe_chunks, total_target)
+    base = safe_total // safe_chunks
+    remainder = safe_total % safe_chunks
+    return [base + (1 if idx < remainder else 0) for idx in range(safe_chunks)]
+
+
+def split_text_for_theory_chunks(
+    text: str,
+    *,
+    total_target: int,
+    existing_chunks: list[str],
+) -> list[str]:
+    """Khi tổng số câu > 30, đảm bảo chia đủ số cụm (mỗi cụm <= 25 câu) để không cắt cụt JSON."""
+    min_chunks_needed = max(
+        len(existing_chunks),
+        (total_target + MAX_QUESTIONS_PER_THEORY_CHUNK - 1) // MAX_QUESTIONS_PER_THEORY_CHUNK,
+    )
+    if min_chunks_needed <= len(existing_chunks) or not text.strip():
+        return existing_chunks if existing_chunks else [text]
+
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) < min_chunks_needed:
+        return existing_chunks if existing_chunks else [text]
+
+    chunk_size = max(1, (len(lines) + min_chunks_needed - 1) // min_chunks_needed)
+    return [
+        "\n".join(lines[i : i + chunk_size])
+        for i in range(0, len(lines), chunk_size)
+    ]
+
+
+def build_theory_generation_prompt(
+    content_text: str,
+    *,
+    options: TheoryGenerationOptions,
+    target_count: int,
+    part_label: str,
+) -> str:
+    bloom_criteria = BLOOM_DIFFICULTY_CRITERIA[options.difficulty]
+    type_map = {
+        "single_choice": "Trắc nghiệm 1 đáp án (single_choice, đủ 4 lựa chọn A–D)",
+        "multiple_choice": "Trắc nghiệm nhiều đáp án (multiple_choice, đủ 4 lựa chọn A–D, có >= 2 đáp án đúng)",
+        "true_false": "Đúng / Sai (true_false, 2 lựa chọn Đúng / Sai)",
+        "short_answer": "Trả lời ngắn (short_answer)",
+        "long_answer": "Tự luận / Tình huống (long_answer)",
+    }
+    allowed_types_desc = ", ".join(
+        type_map.get(t, t) for t in options.question_types
+    )
+    return (
+        f"Hãy đọc kỹ tài liệu LÝ THUYẾT ({part_label}) dưới đây và TỰ SINH đúng khoảng {target_count} câu hỏi ôn tập không trùng lặp.\n"
+        f"- Loại câu hỏi được phép sinh: {allowed_types_desc}.\n"
+        f"- Tiêu chí độ khó (Thang Bloom): {bloom_criteria}\n"
+        f"- Mỗi câu hỏi BẮT BUỘC có đáp án đúng rõ ràng và lời giải thích ngắn gọn (1–2 câu).\n\n"
+        f"NỘI DUNG TÀI LIỆU LÝ THUYẾT:\n{content_text}"
+    )
+
+
 def run_extraction_job(
     job_id: UUID,
     user_id: UUID,
@@ -369,6 +500,7 @@ def run_extraction_job(
     supabase_client: Any | None = None,
     gemini_client: GeminiClient | None = None,
     download_fn: Any | None = None,
+    generation_options: TheoryGenerationOptions | None = None,
 ) -> None:
     """
     Background worker thực thi pipeline bóc tách:
@@ -443,62 +575,135 @@ def run_extraction_job(
         total_tokens = 0
         model_used = gemini.model
 
+        is_theory_mode = (
+            generation_options is not None
+            and generation_options.mode == "generate_from_theory"
+        )
+        custom_system_instruction = (
+            THEORY_GENERATION_SYSTEM_INSTRUCTION if is_theory_mode else None
+        )
+
         if validated.source_file_type == "docx":
             parsed_docx = parse_docx_bytes(file_bytes)
             raw_document_text = parsed_docx.full_text
             document_header_lines = parsed_docx.document_header_lines
             total_pages = parsed_docx.total_pages
             chunks = parsed_docx.chunks
-            total_chunks = max(len(chunks), 1)
 
-            _update_job(
-                supabase,
-                job_id_str,
-                {
-                    "total_pages": total_pages,
-                    "progress_percent": 20,
-                    "current_step": f"Đang bóc tách tài liệu Word ({total_chunks} phần)...",
-                },
-            )
+            if is_theory_mode and generation_options is not None:
+                word_count = len((raw_document_text or "").split())
+                total_target = (
+                    generation_options.question_count
+                    if generation_options.question_count_mode == "custom"
+                    and generation_options.question_count is not None
+                    else estimate_auto_question_count(
+                        total_pages=total_pages, word_count=word_count
+                    )
+                )
+                theory_texts = split_text_for_theory_chunks(
+                    raw_document_text or "",
+                    total_target=total_target,
+                    existing_chunks=[c.text for c in chunks],
+                )
+                total_chunks = max(len(theory_texts), 1)
+                targets = allocate_chunk_question_targets(total_target, total_chunks)
 
-            for idx, chunk in enumerate(chunks, start=1):
-                section_hint = (
-                    f"\nNgữ cảnh phần hiện tại: {chunk.current_section}\n"
-                    if chunk.current_section
-                    else "\n"
-                )
-                prompt = (
-                    f"Bóc tách toàn bộ câu hỏi từ phần {idx}/{total_chunks} của đề Word sau đây "
-                    "(chú ý các thẻ [BOLD], [UNDERLINE], [COLOR:...], [HIGHLIGHT:...] đánh dấu đáp án đúng; "
-                    "KHÔNG tách các ý a), b), c), d) của cùng 1 Scenario thành nhiều câu rời rạc):"
-                    f"{section_hint}\n{chunk.text}"
-                )
-                ai_resp = gemini.extract_questions(
-                    prompt_text=prompt,
-                    job_id=job_id_str,
-                    chunk_label=f"docx-{idx}/{total_chunks}",
-                )
-                chunk_results.append(ai_resp.result)
-                total_prompt_tokens += ai_resp.prompt_tokens
-                total_candidates_tokens += ai_resp.candidates_tokens
-                total_tokens += ai_resp.total_tokens
-                model_used = ai_resp.model_used
-
-                processed_pages = min(total_pages, max(1, round(total_pages * idx / total_chunks)))
-                progress = min(95, 20 + round(75 * idx / total_chunks))
                 _update_job(
                     supabase,
                     job_id_str,
                     {
-                        "processed_pages": processed_pages,
-                        "progress_percent": progress,
-                        "current_step": f"Đã bóc tách phần {idx}/{total_chunks}",
-                        "prompt_tokens": total_prompt_tokens,
-                        "candidates_tokens": total_candidates_tokens,
-                        "total_tokens": total_tokens,
-                        "model_used": model_used,
+                        "total_pages": total_pages,
+                        "progress_percent": 20,
+                        "current_step": f"Đang sinh ~{total_target} câu hỏi từ lý thuyết Word ({total_chunks} cụm)...",
                     },
                 )
+
+                for idx, chunk_text in enumerate(theory_texts, start=1):
+                    prompt = build_theory_generation_prompt(
+                        chunk_text,
+                        options=generation_options,
+                        target_count=targets[idx - 1],
+                        part_label=f"cụm {idx}/{total_chunks}",
+                    )
+                    ai_resp = gemini.extract_questions(
+                        prompt_text=prompt,
+                        job_id=job_id_str,
+                        chunk_label=f"docx-theory-{idx}/{total_chunks}",
+                        system_instruction=custom_system_instruction,
+                    )
+                    chunk_results.append(ai_resp.result)
+                    total_prompt_tokens += ai_resp.prompt_tokens
+                    total_candidates_tokens += ai_resp.candidates_tokens
+                    total_tokens += ai_resp.total_tokens
+                    model_used = ai_resp.model_used
+
+                    processed_pages = min(total_pages, max(1, round(total_pages * idx / total_chunks)))
+                    progress = min(95, 20 + round(75 * idx / total_chunks))
+                    _update_job(
+                        supabase,
+                        job_id_str,
+                        {
+                            "processed_pages": processed_pages,
+                            "progress_percent": progress,
+                            "current_step": f"Đã sinh câu hỏi cụm {idx}/{total_chunks}",
+                            "prompt_tokens": total_prompt_tokens,
+                            "candidates_tokens": total_candidates_tokens,
+                            "total_tokens": total_tokens,
+                            "model_used": model_used,
+                        },
+                    )
+            else:
+                total_chunks = max(len(chunks), 1)
+
+                _update_job(
+                    supabase,
+                    job_id_str,
+                    {
+                        "total_pages": total_pages,
+                        "progress_percent": 20,
+                        "current_step": f"Đang bóc tách tài liệu Word ({total_chunks} phần)...",
+                    },
+                )
+
+                for idx, chunk in enumerate(chunks, start=1):
+                    section_hint = (
+                        f"\nNgữ cảnh phần hiện tại: {chunk.current_section}\n"
+                        if chunk.current_section
+                        else "\n"
+                    )
+                    prompt = (
+                        f"Bóc tách toàn bộ câu hỏi từ phần {idx}/{total_chunks} của đề Word sau đây "
+                        "(chú ý các thẻ [BOLD], [UNDERLINE], [COLOR:...], [HIGHLIGHT:...] đánh dấu đáp án đúng; "
+                        "KHÔNG tách các ý a), b), c), d) của cùng 1 Scenario thành nhiều câu rời rạc):"
+                        f"{section_hint}\n{chunk.text}"
+                    )
+                    ai_resp = gemini.extract_questions(
+                        prompt_text=prompt,
+                        job_id=job_id_str,
+                        chunk_label=f"docx-{idx}/{total_chunks}",
+                        system_instruction=custom_system_instruction,
+                    )
+                    chunk_results.append(ai_resp.result)
+                    total_prompt_tokens += ai_resp.prompt_tokens
+                    total_candidates_tokens += ai_resp.candidates_tokens
+                    total_tokens += ai_resp.total_tokens
+                    model_used = ai_resp.model_used
+
+                    processed_pages = min(total_pages, max(1, round(total_pages * idx / total_chunks)))
+                    progress = min(95, 20 + round(75 * idx / total_chunks))
+                    _update_job(
+                        supabase,
+                        job_id_str,
+                        {
+                            "processed_pages": processed_pages,
+                            "progress_percent": progress,
+                            "current_step": f"Đã bóc tách phần {idx}/{total_chunks}",
+                            "prompt_tokens": total_prompt_tokens,
+                            "candidates_tokens": total_candidates_tokens,
+                            "total_tokens": total_tokens,
+                            "model_used": model_used,
+                        },
+                    )
 
         elif validated.source_file_type == "pdf":
             parsed_pdf = parse_pdf_bytes(file_bytes, chunk_size=settings.pdf_chunk_size)
@@ -510,14 +715,39 @@ def run_extraction_job(
             total_chunks = max(len(parsed_pdf.chunks), 1)
             processed_pages = 0
 
-            for chunk in parsed_pdf.chunks:
+            pdf_word_count = sum(
+                len((p.text or "").split()) for p in parsed_pdf.pages
+            )
+            pdf_total_target = (
+                generation_options.question_count
+                if is_theory_mode
+                and generation_options is not None
+                and generation_options.question_count_mode == "custom"
+                and generation_options.question_count is not None
+                else estimate_auto_question_count(
+                    total_pages=total_pages, word_count=pdf_word_count
+                )
+            )
+            pdf_targets = allocate_chunk_question_targets(pdf_total_target, total_chunks)
+
+            for chunk_idx_zero, chunk in enumerate(parsed_pdf.chunks):
                 prompt, images = _build_pdf_chunk_prompt(chunk)
+                if is_theory_mode and generation_options is not None:
+                    prompt = build_theory_generation_prompt(
+                        prompt,
+                        options=generation_options,
+                        target_count=pdf_targets[chunk_idx_zero],
+                        part_label=f"lô {chunk.chunk_index}/{total_chunks} (trang {chunk.start_page}-{chunk.end_page})",
+                    )
                 _update_job(
                     supabase,
                     job_id_str,
                     {
                         "current_step": (
-                            f"Đang bóc tách lô {chunk.chunk_index}/{total_chunks} "
+                            f"Đang sinh câu hỏi từ lý thuyết lô {chunk.chunk_index}/{total_chunks} "
+                            f"(trang {chunk.start_page}-{chunk.end_page})"
+                            if is_theory_mode
+                            else f"Đang bóc tách lô {chunk.chunk_index}/{total_chunks} "
                             f"(trang {chunk.start_page}-{chunk.end_page})"
                         ),
                     },
@@ -527,6 +757,7 @@ def run_extraction_job(
                     images=images or None,
                     job_id=job_id_str,
                     chunk_label=f"pdf-{chunk.chunk_index}/{total_chunks}",
+                    system_instruction=custom_system_instruction,
                 )
                 chunk_results.append(ai_resp.result)
                 total_prompt_tokens += ai_resp.prompt_tokens
@@ -559,11 +790,30 @@ def run_extraction_job(
                     "current_step": "Đang bóc tách câu hỏi từ hình ảnh...",
                 },
             )
+            img_target = (
+                generation_options.question_count
+                if is_theory_mode
+                and generation_options is not None
+                and generation_options.question_count_mode == "custom"
+                and generation_options.question_count is not None
+                else estimate_auto_question_count(total_pages=1, word_count=0)
+            )
+            img_prompt = (
+                build_theory_generation_prompt(
+                    "(Xem nội dung lý thuyết trong hình ảnh đính kèm.)",
+                    options=generation_options,
+                    target_count=img_target,
+                    part_label="hình ảnh tài liệu",
+                )
+                if is_theory_mode and generation_options is not None
+                else "Bóc tách toàn bộ câu hỏi và đáp án từ hình ảnh đề thi đính kèm."
+            )
             ai_resp = gemini.extract_questions(
-                prompt_text="Bóc tách toàn bộ câu hỏi và đáp án từ hình ảnh đề thi đính kèm.",
+                prompt_text=img_prompt,
                 images=[(normalized_img.data, normalized_img.mime_type)],
                 job_id=job_id_str,
                 chunk_label="image-1/1",
+                system_instruction=custom_system_instruction,
             )
             chunk_results.append(ai_resp.result)
             total_prompt_tokens += ai_resp.prompt_tokens
@@ -576,7 +826,32 @@ def run_extraction_job(
             document_header_lines=document_header_lines,
             raw_text=raw_document_text,
             file_name=str(job_row.get("file_name") or ""),
+            deduplicate_stems=is_theory_mode,
         )
+
+        # Sinh kèm Cheat Sheet khi ở chế độ lý thuyết và người dùng bật generate_cheat_sheet
+        if (
+            is_theory_mode
+            and generation_options is not None
+            and generation_options.generate_cheat_sheet
+            and raw_document_text
+        ):
+            try:
+                cs_md, cs_p, cs_c, cs_t = gemini.generate_cheat_sheet(
+                    title=merged.detected_title or str(job_row.get("file_name") or "Tài liệu ôn tập"),
+                    content_text=raw_document_text,
+                    quiz_id=job_id_str,
+                )
+                merged = merged.model_copy(update={"cheat_sheet_md": cs_md})
+                total_prompt_tokens += cs_p
+                total_candidates_tokens += cs_c
+                total_tokens += cs_t
+            except Exception as cs_exc:
+                logger.warning(
+                    "Optional cheat sheet generation failed [job_id=%s]: %s",
+                    job_id_str,
+                    cs_exc,
+                )
 
         _update_job(
             supabase,

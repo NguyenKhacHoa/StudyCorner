@@ -12,6 +12,33 @@ QuizMode = Literal["practice", "exam"]
 QuestionType = Literal[
     "single_choice", "multiple_choice", "true_false", "short_answer", "long_answer"
 ]
+SUPPORTED_QUESTION_TYPES: tuple[dict[str, str], ...] = (
+    {
+        "value": "single_choice",
+        "label": "Trắc nghiệm (1 đáp án)",
+        "shortDescription": "Chọn 1 đáp án đúng nhất trong các lựa chọn A–D",
+    },
+    {
+        "value": "multiple_choice",
+        "label": "Trắc nghiệm (nhiều đáp án)",
+        "shortDescription": "Chọn từ 2 đáp án đúng trở lên",
+    },
+    {
+        "value": "true_false",
+        "label": "Đúng / Sai",
+        "shortDescription": "Đánh giá nhận định Đúng hoặc Sai theo lý thuyết",
+    },
+    {
+        "value": "short_answer",
+        "label": "Trả lời ngắn",
+        "shortDescription": "Điền khái niệm, định nghĩa hoặc mệnh đề ngắn",
+    },
+    {
+        "value": "long_answer",
+        "label": "Tự luận / Tình huống",
+        "shortDescription": "Phân tích sâu hoặc giải quyết tình huống thực tế",
+    },
+)
 GradingStatus = Literal["exact_match", "semantic_match", "partial", "incorrect"]
 ConfidenceLevel = Literal["high", "medium", "low"]
 ExtractionStatus = Literal[
@@ -147,6 +174,7 @@ class ExtractionResultSchema(BaseModel):
 
     detected_subject: str | None = None
     detected_title: str | None = None
+    cheat_sheet_md: str | None = None
     questions: list[QuestionSchema] = Field(default_factory=list)
 
 

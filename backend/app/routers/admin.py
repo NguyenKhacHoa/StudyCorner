@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Literal
 from uuid import UUID
@@ -12,7 +13,12 @@ from app.core.sanitize import sanitize_postgrest_search
 from app.core.supabase_client import get_supabase_admin_client
 from app.schemas.quiz import ExtractionStatus, SourceFileType
 from app.services.extraction_service import run_extraction_job
-from app.services.cleanup_service import CleanupSummary, cleanup_stale_jobs
+from app.services.cleanup_service import (
+    CleanupSummary,
+    SystemCleanupReport,
+    cleanup_stale_jobs,
+    run_system_cleanup,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +147,55 @@ class AdminUnpublishQuizResponse(BaseModel):
 
     quiz_id: UUID
     is_public: bool
+
+
+class AdminAiDailyPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: str
+    label: str
+    total_calls: int = Field(default=0, ge=0)
+    rate_limited: int = Field(default=0, ge=0)
+
+
+class AdminTopAiUserItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str
+    display_name: str | None = None
+    email: str | None = None
+    calls_today: int = Field(default=0, ge=0)
+    total_tokens_today: int = Field(default=0, ge=0)
+
+
+class AdminQuizVisibilityCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    public: int = Field(default=0, ge=0)
+    unlisted: int = Field(default=0, ge=0)
+    private: int = Field(default=0, ge=0)
+
+
+class AdminAnalyticsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    active_users_7d: int = Field(default=0, ge=0)
+    ai_calls_today: int = Field(default=0, ge=0)
+    ai_calls_7d: int = Field(default=0, ge=0)
+    rate_limited_today: int = Field(default=0, ge=0)
+    rate_limited_7d: int = Field(default=0, ge=0)
+    free_tier_daily_limit: int = Field(default=1500, ge=1)
+    ai_calls_by_action: dict[str, int] = Field(default_factory=dict)
+    ai_daily_trend: list[AdminAiDailyPoint] = Field(default_factory=list)
+    quizzes_by_visibility: AdminQuizVisibilityCounts
+    top_ai_users_today: list[AdminTopAiUserItem] = Field(default_factory=list)
+
+
+class AdminSystemCleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    attempts_older_than_days: int = Field(default=30, ge=1, le=365)
+    jobs_older_than_days: int = Field(default=14, ge=1, le=365)
 
 
 def _api_error(status_code: int, code: str, message: str) -> HTTPException:
@@ -668,3 +723,220 @@ def unpublish_admin_quiz(
     logger.info("Admin unpublished quiz [admin_id=%s quiz_id=%s]", admin.user_id, quiz_id)
 
     return AdminUnpublishQuizResponse(quiz_id=quiz_id, is_public=False)
+
+
+def _parse_iso_dt_safe(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+@router.get("/analytics", response_model=AdminAnalyticsResponse)
+def get_admin_analytics(
+    _admin: AuthenticatedUser = Depends(require_admin),
+    supabase: Any = Depends(get_supabase_admin_client),
+) -> AdminAnalyticsResponse:
+    """Thống kê nâng cao cho Admin: User hoạt động 7 ngày, lượt gọi Gemini, 429, Top user AI."""
+    vn_tz = timezone(timedelta(hours=7))
+    now_utc = datetime.now(timezone.utc)
+    today_local = now_utc.astimezone(vn_tz).date()
+    seven_days_ago = now_utc - timedelta(days=7)
+
+    # 1. Active users trong 7 ngày (attempts + flashcard_reviews + ai_usage_logs)
+    active_user_ids: set[str] = set()
+    for table_name, ts_col in (
+        ("attempts", "started_at"),
+        ("flashcard_reviews", "last_reviewed_at"),
+    ):
+        try:
+            rows = list(
+                getattr(
+                    supabase.table(table_name)
+                    .select(f"user_id, {ts_col}")
+                    .gte(ts_col, seven_days_ago.isoformat())
+                    .execute(),
+                    "data",
+                    None,
+                )
+                or []
+            )
+            for row in rows:
+                ts = _parse_iso_dt_safe(row.get(ts_col))
+                if ts is not None and ts >= seven_days_ago and row.get("user_id"):
+                    active_user_ids.add(str(row["user_id"]))
+        except Exception as exc:
+            logger.warning("Could not scan %s for active_users_7d: %s", table_name, exc)
+
+    # 2. AI Usage logs 7 ngày gần nhất
+    ai_logs: list[dict[str, Any]] = []
+    try:
+        ai_logs = list(
+            getattr(
+                supabase.table("ai_usage_logs")
+                .select("user_id, action, status, input_tokens, output_tokens, created_at")
+                .gte("created_at", seven_days_ago.isoformat())
+                .execute(),
+                "data",
+                None,
+            )
+            or []
+        )
+    except Exception as exc:
+        logger.warning("Could not query ai_usage_logs: %s", exc)
+
+    ai_calls_today = 0
+    ai_calls_7d = 0
+    rate_limited_today = 0
+    rate_limited_7d = 0
+    ai_calls_by_action: dict[str, int] = {}
+    daily_buckets: dict[str, dict[str, int]] = {}
+    user_today_stats: dict[str, dict[str, int]] = {}
+
+    for offset in range(6, -1, -1):
+        day = today_local - timedelta(days=offset)
+        daily_buckets[day.isoformat()] = {"total": 0, "rate_limited": 0}
+
+    for row in ai_logs:
+        ts = _parse_iso_dt_safe(row.get("created_at"))
+        if ts is None or ts < seven_days_ago:
+            continue
+        ai_calls_7d += 1
+        uid = str(row["user_id"]) if row.get("user_id") else None
+        if uid:
+            active_user_ids.add(uid)
+
+        action = str(row.get("action") or "other")
+        ai_calls_by_action[action] = ai_calls_by_action.get(action, 0) + 1
+
+        is_rl = str(row.get("status") or "") == "rate_limited"
+        if is_rl:
+            rate_limited_7d += 1
+
+        day_key = ts.astimezone(vn_tz).date().isoformat()
+        if day_key in daily_buckets:
+            daily_buckets[day_key]["total"] += 1
+            if is_rl:
+                daily_buckets[day_key]["rate_limited"] += 1
+
+        if ts.astimezone(vn_tz).date() == today_local:
+            ai_calls_today += 1
+            if is_rl:
+                rate_limited_today += 1
+            if uid:
+                entry = user_today_stats.setdefault(uid, {"calls": 0, "tokens": 0})
+                entry["calls"] += 1
+                entry["tokens"] += int(row.get("input_tokens") or 0) + int(
+                    row.get("output_tokens") or 0
+                )
+
+    ai_daily_trend = [
+        AdminAiDailyPoint(
+            date=(today_local - timedelta(days=offset)).isoformat(),
+            label=(today_local - timedelta(days=offset)).strftime("%d/%m"),
+            total_calls=daily_buckets[(today_local - timedelta(days=offset)).isoformat()]["total"],
+            rate_limited=daily_buckets[(today_local - timedelta(days=offset)).isoformat()]["rate_limited"],
+        )
+        for offset in range(6, -1, -1)
+    ]
+
+    # 3. Quiz visibility breakdown
+    quizzes_rows: list[dict[str, Any]] = list(
+        getattr(
+            supabase.table("quizzes").select("id, is_public, visibility").execute(),
+            "data",
+            None,
+        )
+        or []
+    )
+    vis_counts = {"public": 0, "unlisted": 0, "private": 0}
+    for q in quizzes_rows:
+        vis = str(q.get("visibility") or ("public" if q.get("is_public") else "private"))
+        if vis in vis_counts:
+            vis_counts[vis] += 1
+        else:
+            vis_counts["private"] += 1
+
+    # 4. Top AI users today
+    profiles_rows: list[dict[str, Any]] = list(
+        getattr(
+            supabase.table("profiles").select("id, display_name").execute(),
+            "data",
+            None,
+        )
+        or []
+    )
+    name_map = {
+        str(p["id"]): (str(p["display_name"]) if p.get("display_name") else None)
+        for p in profiles_rows
+    }
+    email_map = _fetch_auth_email_map(supabase)
+
+    top_ai_users_today = [
+        AdminTopAiUserItem(
+            user_id=uid,
+            display_name=name_map.get(uid),
+            email=email_map.get(uid),
+            calls_today=stat["calls"],
+            total_tokens_today=stat["tokens"],
+        )
+        for uid, stat in sorted(
+            user_today_stats.items(),
+            key=lambda kv: (-kv[1]["calls"], -kv[1]["tokens"]),
+        )[:5]
+    ]
+
+    return AdminAnalyticsResponse(
+        active_users_7d=len(active_user_ids),
+        ai_calls_today=ai_calls_today,
+        ai_calls_7d=ai_calls_7d,
+        rate_limited_today=rate_limited_today,
+        rate_limited_7d=rate_limited_7d,
+        free_tier_daily_limit=1500,
+        ai_calls_by_action=ai_calls_by_action,
+        ai_daily_trend=ai_daily_trend,
+        quizzes_by_visibility=AdminQuizVisibilityCounts(**vis_counts),
+        top_ai_users_today=top_ai_users_today,
+    )
+
+
+@router.get("/cleanup/preview", response_model=SystemCleanupReport)
+def preview_system_cleanup(
+    attempts_older_than_days: int = Query(default=30, ge=1, le=365),
+    jobs_older_than_days: int = Query(default=14, ge=1, le=365),
+    _admin: AuthenticatedUser = Depends(require_admin),
+    supabase: Any = Depends(get_supabase_admin_client),
+) -> SystemCleanupReport:
+    """Quét thử (dry-run) số lượng dữ liệu rác quá hạn trước khi xóa."""
+    return run_system_cleanup(
+        supabase_client=supabase,
+        attempts_older_than_days=attempts_older_than_days,
+        jobs_older_than_days=jobs_older_than_days,
+        dry_run=True,
+    )
+
+
+@router.post("/cleanup/run", response_model=SystemCleanupReport)
+def execute_system_cleanup(
+    payload: AdminSystemCleanupRequest,
+    admin: AuthenticatedUser = Depends(require_admin),
+    supabase: Any = Depends(get_supabase_admin_client),
+) -> SystemCleanupReport:
+    """Thực thi dọn dẹp dữ liệu rác quá hạn an toàn cho Admin."""
+    logger.info(
+        "Admin triggered system cleanup [admin_id=%s attempts_days=%d jobs_days=%d]",
+        admin.user_id,
+        payload.attempts_older_than_days,
+        payload.jobs_older_than_days,
+    )
+    return run_system_cleanup(
+        supabase_client=supabase,
+        attempts_older_than_days=payload.attempts_older_than_days,
+        jobs_older_than_days=payload.jobs_older_than_days,
+        dry_run=False,
+    )

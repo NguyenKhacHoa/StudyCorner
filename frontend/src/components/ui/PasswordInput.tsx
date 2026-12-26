@@ -2,6 +2,7 @@
 
 import { useState, type InputHTMLAttributes } from "react";
 import { IconEye, IconEyeOff } from "@/components/ui/Icons";
+import i18n from "@/lib/i18n";
 
 export interface PasswordInputProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
@@ -13,7 +14,7 @@ export function getPasswordInputType(isVisible: boolean): "text" | "password" {
 }
 
 export function getPasswordToggleLabel(isVisible: boolean): string {
-  return isVisible ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+  return i18n.t(isVisible ? "auth.hidePassword" : "auth.showPassword");
 }
 
 export function togglePasswordVisibility(current: boolean): boolean {

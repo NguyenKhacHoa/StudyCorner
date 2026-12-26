@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { computeAnswerDiff, getGradingStatusStyle } from "@/lib/answer-diff";
 import type { GradingStatus } from "@/types/quiz.schema";
 
@@ -17,6 +18,7 @@ export function AnswerDiffView({
   gradingStatus = "incorrect",
   aiFeedback = null,
 }: AnswerDiffViewProps) {
+  const { t } = useTranslation();
   const { userSegments, expectedSegments } = useMemo(
     () => computeAnswerDiff(userAnswer, expectedAnswer),
     [userAnswer, expectedAnswer],
@@ -38,9 +40,7 @@ export function AnswerDiffView({
       <div className="grid gap-2.5 rounded-xl bg-background p-3.5 text-xs sm:grid-cols-2">
         <div className="space-y-1">
           <span className="block font-medium text-muted">
-            {isSemantic
-              ? "Bạn nhập (tô xanh nhẹ phần diễn đạt khác):"
-              : "Bạn nhập (bôi đỏ chỗ sai/dư):"}
+            {isSemantic ? t("diff.userSemantic") : t("diff.userIncorrect")}
           </span>
           <p className="leading-relaxed text-foreground break-words">
             {userSegments.map((seg, idx) =>
@@ -57,9 +57,7 @@ export function AnswerDiffView({
 
         <div className="space-y-1">
           <span className="block font-medium text-muted">
-            {isSemantic
-              ? "Đáp án mẫu tham khảo:"
-              : "Đáp án đúng (bôi xanh phần thiếu/khác):"}
+            {isSemantic ? t("diff.expectedSemantic") : t("diff.expectedIncorrect")}
           </span>
           <p className="leading-relaxed text-foreground break-words">
             {expectedSegments.map((seg, idx) =>
@@ -79,7 +77,7 @@ export function AnswerDiffView({
         <div
           className={`rounded-lg border px-3 py-2 text-xs leading-relaxed ${statusStyle.feedbackBoxClass}`}
         >
-          <span className="font-semibold">Nhận xét chấm điểm: </span>
+          <span className="font-semibold">{t("diff.feedbackPrefix")} </span>
           {aiFeedback}
         </div>
       ) : null}

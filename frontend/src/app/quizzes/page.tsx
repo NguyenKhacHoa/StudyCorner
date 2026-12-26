@@ -1,26 +1,36 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, type MouseEvent } from "react";
+import { useTranslation } from "react-i18next";
 import {
   IconBookOpen,
+  IconMoreHorizontal,
   IconPlus,
   IconRefresh,
   IconSearch,
+  IconSparkles,
   IconTrash,
   IconUser,
 } from "@/components/ui/Icons";
+import { joinBattleRoomApi } from "@/hooks/useBattleRoom";
+import { useDueFlashcardCount } from "@/hooks/useFlashcards";
+import { createClient } from "@/lib/supabase/client";
 import {
   canManageCommunityQuiz,
   useQuizLibrary,
   type QuizLibrarySort,
 } from "@/hooks/useQuizLibrary";
 
-const SORT_OPTIONS: { value: QuizLibrarySort; label: string }[] = [
-  { value: "newest", label: "Mới nhất" },
-  { value: "question_count", label: "Nhiều câu nhất" },
-];
+const SORT_OPTIONS = [
+  { value: "newest", labelKey: "library.sortNewest" },
+  { value: "question_count", labelKey: "library.sortMostQuestions" },
+] as const satisfies readonly { value: QuizLibrarySort; labelKey: string }[];
 
 export default function QuizzesLibraryPage() {
+  const { t } = useTranslation();
+  const router = useRouter();
   const {
     activeTab,
     setActiveTab,
@@ -52,80 +62,242 @@ export default function QuizzesLibraryPage() {
     deleteQuiz,
     isDeleting,
     deleteError,
+    joinByCode,
+    isJoiningByCode,
+    joinByCodeError,
+    mixQuizzes,
+    isMixing,
+    mixError,
   } = useQuizLibrary();
+  const { dueCount } = useDueFlashcardCount();
+
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [joinModalOpen, setJoinModalOpen] = useState<boolean>(false);
+  const [joinMode, setJoinMode] = useState<"quiz" | "battle">("quiz");
+  const [joinCodeInput, setJoinCodeInput] = useState<string>("");
+  const [battleJoinError, setBattleJoinError] = useState<string | null>(null);
+  const [isJoiningBattle, setIsJoiningBattle] = useState<boolean>(false);
+  const supabase = useMemo(() => createClient(), []);
+  const [mixModalOpen, setMixModalOpen] = useState<boolean>(false);
+  const [mixTitle, setMixTitle] = useState<string>("");
+  const [mixCounts, setMixCounts] = useState<Record<string, number>>({});
+  const [mixValidationError, setMixValidationError] = useState<string | null>(
+    null,
+  );
+
+  const mixableQuizzes = quizzes.filter((q) => q.question_count > 0);
+  const selectedMixSources = Object.entries(mixCounts)
+    .filter(([, count]) => count > 0)
+    .map(([quiz_id, count]) => ({ quiz_id, count }));
+  const totalMixedQuestions = selectedMixSources.reduce(
+    (sum, s) => sum + s.count,
+    0,
+  );
+
+  function toggleMixSource(quizId: string, maxCount: number) {
+    setMixValidationError(null);
+    setMixCounts((prev) => {
+      const next = { ...prev };
+      if (next[quizId] && next[quizId] > 0) {
+        delete next[quizId];
+      } else {
+        next[quizId] = Math.min(10, maxCount);
+      }
+      return next;
+    });
+  }
+
+  function updateMixSourceCount(quizId: string, value: number, maxCount: number) {
+    setMixValidationError(null);
+    const clamped = Math.max(1, Math.min(maxCount, Number.isFinite(value) ? value : 1));
+    setMixCounts((prev) => ({ ...prev, [quizId]: clamped }));
+  }
+
+  async function handleConfirmJoin() {
+    if (joinMode === "battle") {
+      setIsJoiningBattle(true);
+      setBattleJoinError(null);
+      try {
+        const joined = await joinBattleRoomApi(supabase, joinCodeInput);
+        setJoinModalOpen(false);
+        setJoinCodeInput("");
+        router.push(`/battle/${joined.room_code}`);
+      } catch (err) {
+        setBattleJoinError(
+          err instanceof Error ? err.message : t("library.joinBattleError"),
+        );
+      } finally {
+        setIsJoiningBattle(false);
+      }
+      return;
+    }
+
+    try {
+      const res = await joinByCode(joinCodeInput);
+      setJoinModalOpen(false);
+      setJoinCodeInput("");
+      router.push(`/quizzes/${res.quiz_id}`);
+    } catch {
+      // Lỗi hiển thị qua joinByCodeError
+    }
+  }
+
+  async function handleConfirmMix() {
+    const trimmedTitle = mixTitle.trim();
+    if (!trimmedTitle) {
+      setMixValidationError(t("library.mixTitleRequired"));
+      return;
+    }
+    if (selectedMixSources.length === 0) {
+      setMixValidationError(t("library.mixSourceRequired"));
+      return;
+    }
+    setMixValidationError(null);
+    try {
+      const res = await mixQuizzes({
+        title: trimmedTitle,
+        sources: selectedMixSources,
+      });
+      setMixModalOpen(false);
+      setMixTitle("");
+      setMixCounts({});
+      router.push(`/quizzes/${res.quiz_id}`);
+    } catch {
+      // Lỗi hiển thị qua mixError
+    }
+  }
+
+  function handleCardClick(quizId: string) {
+    setOpenMenuId(null);
+    router.push(`/quizzes/${quizId}`);
+  }
+
+  function handleMenuButtonClick(e: MouseEvent<HTMLButtonElement>, quizId: string) {
+    e.stopPropagation();
+    setOpenMenuId((prev) => (prev === quizId ? null : quizId));
+  }
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-5">
+    <main
+      className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-5"
+      onClick={() => {
+        if (openMenuId) setOpenMenuId(null);
+      }}
+    >
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold text-foreground">
-            Thư viện bộ đề
-          </h1>
+          <h1 className="text-xl font-semibold text-foreground">{t("library.title")}</h1>
           <p className="mt-0.5 text-sm tabular-nums text-muted">
             {activeTab === "mine"
-              ? `${totalCount} bộ đề của bạn`
-              : `${communityTotal} bộ đề công khai từ cộng đồng`}
+              ? t("library.mineCount", { count: totalCount })
+              : t("library.communityCount", { count: communityTotal })}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <Link
-            href="/history"
-            className="inline-flex h-9 items-center rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setJoinCodeInput("");
+              setJoinModalOpen(true);
+            }}
+            className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
-            Lịch sử & Câu sai
-          </Link>
+            {t("library.joinByCode")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMixValidationError(null);
+              setMixModalOpen(true);
+            }}
+            className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
+          >
+            <IconSparkles className="size-4 text-primary" />
+            {t("library.mixExams")}
+          </button>
           <Link
             href="/upload"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-blue-700"
           >
             <IconPlus className="size-4" />
-            Tải tài liệu mới
+            {t("nav.createQuiz")}
           </Link>
         </div>
       </header>
 
+      {/* Banner Cần ôn hôm nay (Spaced Repetition) */}
+      {dueCount > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary-light/50 px-4 py-3">
+          <div className="flex items-center gap-2.5 text-sm">
+            <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <IconSparkles className="size-4" />
+            </span>
+            <div>
+              <p className="font-semibold text-foreground">
+                {t("library.dueFlashcardsTitle", { count: dueCount })}
+              </p>
+              <p className="text-xs text-muted">
+                {t("library.dueFlashcardsDesc")}
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/flashcards/due"
+            className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+          >
+            {t("library.reviewNow")}
+          </Link>
+        </div>
+      ) : null}
+
       {/* 2 Tab chính: Bộ đề của tôi | Thư viện cộng đồng */}
       <div
         role="tablist"
-        aria-label="Phân loại thư viện bộ đề"
+        aria-label={t("library.tabsAria")}
         className="inline-flex rounded-xl border border-border bg-surface p-1"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === "mine"}
-          onClick={() => setActiveTab("mine")}
+          onClick={() => {
+            setOpenMenuId(null);
+            setActiveTab("mine");
+          }}
           className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors ${
             activeTab === "mine"
               ? "bg-primary text-primary-foreground"
               : "text-muted hover:text-foreground"
           }`}
         >
-          Bộ đề của tôi ({totalCount})
+          {t("library.tabMine", { count: totalCount })}
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === "community"}
-          onClick={() => setActiveTab("community")}
+          onClick={() => {
+            setOpenMenuId(null);
+            setActiveTab("community");
+          }}
           className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors ${
             activeTab === "community"
               ? "bg-primary text-primary-foreground"
               : "text-muted hover:text-foreground"
           }`}
         >
-          Thư viện cộng đồng
+          {t("library.tabCommunity")}
         </button>
       </div>
 
       {activeTab === "mine" ? (
-        <div role="tabpanel" aria-label="Bộ đề của tôi" className="space-y-5">
+        <div role="tabpanel" aria-label={t("library.tabMineLabel")} className="space-y-5">
           {/* Thanh tìm kiếm + sắp xếp + chip lọc môn học */}
-          <section aria-label="Tìm kiếm và lọc bộ đề" className="space-y-3">
+          <section aria-label={t("library.searchFilterAria")} className="space-y-3">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1 sm:max-w-md">
                 <label htmlFor="quiz-search" className="sr-only">
-                  Tìm theo tên bộ đề
+                  {t("library.searchLabel")}
                 </label>
                 <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
                 <input
@@ -133,14 +305,14 @@ export default function QuizzesLibraryPage() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm theo tên bộ đề..."
+                  placeholder={t("library.searchPlaceholder")}
                   className="h-9 w-full rounded-lg border border-border-strong bg-surface pl-9 pr-3 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                 />
               </div>
 
               <div
                 role="group"
-                aria-label="Sắp xếp bộ đề"
+                aria-label={t("library.sortAria")}
                 className="inline-flex self-start rounded-lg border border-border bg-surface p-0.5 sm:self-auto"
               >
                 {SORT_OPTIONS.map((opt) => {
@@ -157,7 +329,7 @@ export default function QuizzesLibraryPage() {
                           : "text-muted hover:text-foreground"
                       }`}
                     >
-                      {opt.label}
+                      {t(opt.labelKey)}
                     </button>
                   );
                 })}
@@ -167,7 +339,7 @@ export default function QuizzesLibraryPage() {
             {availableSubjects.length > 0 ? (
               <div
                 role="group"
-                aria-label="Lọc theo môn học"
+                aria-label={t("library.subjectFilterAria")}
                 className="flex flex-wrap items-center gap-1.5"
               >
                 <button
@@ -180,7 +352,7 @@ export default function QuizzesLibraryPage() {
                       : "border border-border bg-surface text-muted hover:text-foreground"
                   }`}
                 >
-                  Tất cả
+                  {t("common.all")}
                 </button>
                 {availableSubjects.map((subj) => {
                   const active = selectedSubject === subj;
@@ -223,7 +395,7 @@ export default function QuizzesLibraryPage() {
           ) : null}
 
           {isLoading ? (
-            <div role="status" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div role="status" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {[1, 2, 3].map((n) => (
                 <div
                   key={n}
@@ -234,7 +406,7 @@ export default function QuizzesLibraryPage() {
                   <div className="h-4 w-1/2 animate-pulse rounded bg-foreground/5" />
                 </div>
               ))}
-              <p className="sr-only">Đang tải thư viện bộ đề...</p>
+              <p className="sr-only">{t("library.loadingAria")}</p>
             </div>
           ) : isError ? (
             <div
@@ -242,10 +414,10 @@ export default function QuizzesLibraryPage() {
               className="rounded-xl border border-red-200 bg-red-50 p-5 space-y-3"
             >
               <p className="text-sm font-medium text-red-700">
-                Không thể tải danh sách bộ đề
+                {t("library.loadErrorTitle")}
               </p>
               <p className="text-sm text-red-700">
-                {error?.message ?? "Lỗi không xác định."}
+                {error?.message ?? t("library.unknownError")}
               </p>
               <button
                 type="button"
@@ -253,7 +425,7 @@ export default function QuizzesLibraryPage() {
                 className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
               >
                 <IconRefresh className="size-4" />
-                Thử lại
+                {t("common.retry")}
               </button>
             </div>
           ) : quizzes.length === 0 ? (
@@ -264,29 +436,25 @@ export default function QuizzesLibraryPage() {
               {totalCount === 0 ? (
                 <>
                   <p className="text-base font-medium text-foreground">
-                    Bạn chưa có bộ đề nào
+                    {t("library.emptyTitle")}
                   </p>
                   <p className="mx-auto max-w-md text-sm text-muted">
-                    Tải lên tệp PDF, Word (.docx) hoặc ảnh đề thi để AI tự động bóc
-                    tách thành bộ câu hỏi ôn tập.
+                    {t("library.emptyDesc")}
                   </p>
                   <div className="pt-1">
                     <Link
                       href="/upload"
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-700"
                     >
                       <IconPlus className="size-4" />
-                      Tải tài liệu đầu tiên
+                      {t("library.createFirstQuiz")}
                     </Link>
                   </div>
                 </>
               ) : (
                 <>
                   <p className="text-base font-medium text-foreground">
-                    Không tìm thấy bộ đề phù hợp
-                  </p>
-                  <p className="text-sm text-muted">
-                    Thử đổi từ khóa tìm kiếm hoặc bỏ bộ lọc môn học.
+                    {t("library.emptyFilterTitle")}
                   </p>
                   <button
                     type="button"
@@ -296,27 +464,40 @@ export default function QuizzesLibraryPage() {
                     }}
                     className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
                   >
-                    Xóa bộ lọc
+                    {t("library.clearFilter")}
                   </button>
                 </>
               )}
             </div>
           ) : (
-            <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {quizzes.map((quiz) => (
-                <li
-                  key={quiz.id}
-                  className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 space-y-4 transition-colors hover:border-border-strong"
-                >
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex min-w-0 items-center gap-1.5">
+            <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {quizzes.map((quiz) => {
+                const isMenuOpen = openMenuId === quiz.id;
+                return (
+                  <li
+                    key={quiz.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleCardClick(quiz.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleCardClick(quiz.id);
+                      }
+                    }}
+                    className="group relative flex cursor-pointer flex-col justify-between rounded-xl border border-border bg-surface p-5 space-y-3 transition-all hover:border-blue-300 hover:shadow-xs"
+                  >
+                    {/* Hàng trên: Badge môn học + trạng thái + nút ••• */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5 text-xs">
                         {quiz.subject_tag ? (
                           <span className="truncate rounded-full bg-primary-light px-2.5 py-0.5 font-medium text-primary">
                             {quiz.subject_tag}
                           </span>
                         ) : (
-                          <span className="text-muted">Chưa phân môn</span>
+                          <span className="rounded-full bg-background px-2.5 py-0.5 text-muted">
+                            {t("library.noSubject")}
+                          </span>
                         )}
                         <span
                           className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -325,72 +506,78 @@ export default function QuizzesLibraryPage() {
                               : "bg-zinc-100 text-zinc-600"
                           }`}
                         >
-                          {quiz.is_public ? "Công khai" : "Riêng tư"}
+                          {quiz.is_public ? t("common.public") : t("common.private")}
                         </span>
                       </div>
-                      <span className="shrink-0 tabular-nums text-muted">
-                        {quiz.question_count} câu
-                      </span>
+
+                      <div className="relative shrink-0">
+                        <button
+                          type="button"
+                          aria-label={t("library.quizOptionsAria", { title: quiz.title })}
+                          aria-expanded={isMenuOpen}
+                          onClick={(e) => handleMenuButtonClick(e, quiz.id)}
+                          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-item-hover hover:text-foreground"
+                        >
+                          <IconMoreHorizontal className="size-4" />
+                        </button>
+
+                        {isMenuOpen ? (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute right-0 top-9 z-30 w-48 rounded-xl border border-border bg-surface p-1 shadow-lg"
+                          >
+                            <Link
+                              href={`/editor/${quiz.id}`}
+                              onClick={() => setOpenMenuId(null)}
+                              className="flex h-9 items-center rounded-lg px-3 text-xs font-medium text-foreground hover:bg-item-hover"
+                            >
+                              {t("library.editQuestions")}
+                            </Link>
+                            <button
+                              type="button"
+                              disabled={isTogglingVisibility}
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void toggleVisibility({
+                                  quizId: quiz.id,
+                                  isPublic: !quiz.is_public,
+                                }).catch(() => {
+                                  // Lỗi hiển thị qua visibilityError
+                                });
+                              }}
+                              className="flex h-9 w-full cursor-pointer items-center rounded-lg px-3 text-left text-xs font-medium text-foreground hover:bg-item-hover disabled:opacity-50"
+                            >
+                              {quiz.is_public ? t("library.makePrivate") : t("library.makePublic")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void deleteQuiz(quiz.id);
+                              }}
+                              className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              <IconTrash className="size-3.5" />
+                              {t("library.deleteQuiz")}
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
 
-                    <h2 className="text-base font-semibold leading-snug text-foreground line-clamp-2">
+                    {/* Tên bộ đề */}
+                    <h2 className="text-base font-semibold leading-snug text-foreground line-clamp-2 group-hover:text-blue-600 transition-colors">
                       {quiz.title}
                     </h2>
 
-                    {quiz.description ? (
-                      <p className="text-sm text-muted line-clamp-2">
-                        {quiz.description}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="space-y-2 border-t border-border pt-3">
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href={`/study/${quiz.id}`}
-                        className="inline-flex h-9 flex-1 items-center justify-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
-                      >
-                        Làm bài
-                      </Link>
-                      <Link
-                        href={`/editor/${quiz.id}`}
-                        className="inline-flex h-9 items-center justify-center rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
-                      >
-                        Sửa
-                      </Link>
-                      <button
-                        type="button"
-                        disabled={isDeleting}
-                        onClick={() => void deleteQuiz(quiz.id)}
-                        aria-label={`Xóa bộ đề ${quiz.title}`}
-                        className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700 disabled:opacity-50"
-                      >
-                        <IconTrash className="size-4" />
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={isTogglingVisibility}
-                      onClick={() => {
-                        void toggleVisibility({
-                          quizId: quiz.id,
-                          isPublic: !quiz.is_public,
-                        }).catch(() => {
-                          // Lỗi đã hiển thị qua visibilityError
-                        });
-                      }}
-                      className={`h-8 w-full cursor-pointer rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
-                        quiz.is_public
-                          ? "border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-50"
-                          : "border-border-strong bg-background/60 text-muted hover:text-foreground hover:bg-button-hover"
-                      }`}
-                    >
-                      {quiz.is_public ? "Chuyển về Riêng tư" : "Công khai lên cộng đồng"}
-                    </button>
-                  </div>
-                </li>
-              ))}
+                    {/* Metadata */}
+                    <p className="text-xs tabular-nums text-muted">
+                      {t("common.questionsCount", { count: quiz.question_count })}
+                    </p>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -398,13 +585,13 @@ export default function QuizzesLibraryPage() {
         /* TAB 2: THƯ VIỆN CỘNG ĐỒNG */
         <div
           role="tabpanel"
-          aria-label="Thư viện cộng đồng"
+          aria-label={t("library.tabCommunity")}
           className="space-y-5"
         >
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative flex-1 sm:max-w-md">
               <label htmlFor="community-quiz-search" className="sr-only">
-                Tìm kiếm bộ đề cộng đồng
+                {t("library.communitySearchLabel")}
               </label>
               <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
               <input
@@ -412,7 +599,7 @@ export default function QuizzesLibraryPage() {
                 type="search"
                 value={communitySearch}
                 onChange={(e) => setCommunitySearch(e.target.value)}
-                placeholder="Tìm theo tên bộ đề, môn học hoặc tác giả..."
+                placeholder={t("library.communitySearchPlaceholder")}
                 className="h-9 w-full rounded-lg border border-border-strong bg-surface pl-9 pr-3 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
               />
             </div>
@@ -422,12 +609,12 @@ export default function QuizzesLibraryPage() {
               className="inline-flex h-9 cursor-pointer items-center gap-1.5 self-start rounded-lg border border-border-strong bg-surface px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-button-hover sm:self-auto"
             >
               <IconRefresh className="size-3.5" />
-              Làm mới
+              {t("common.refresh")}
             </button>
           </div>
 
           {isCommunityLoading ? (
-            <div role="status" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div role="status" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {[1, 2, 3].map((n) => (
                 <div
                   key={n}
@@ -438,7 +625,7 @@ export default function QuizzesLibraryPage() {
                   <div className="h-4 w-1/2 animate-pulse rounded bg-foreground/5" />
                 </div>
               ))}
-              <p className="sr-only">Đang tải Thư viện cộng đồng...</p>
+              <p className="sr-only">{t("library.communityLoadingAria")}</p>
             </div>
           ) : isCommunityError ? (
             <div
@@ -446,10 +633,10 @@ export default function QuizzesLibraryPage() {
               className="rounded-xl border border-red-200 bg-red-50 p-5 space-y-3"
             >
               <p className="text-sm font-medium text-red-700">
-                Không thể tải Thư viện cộng đồng
+                {t("library.communityLoadErrorTitle")}
               </p>
               <p className="text-sm text-red-700">
-                {communityError?.message ?? "Lỗi không xác định."}
+                {communityError?.message ?? t("library.unknownError")}
               </p>
               <button
                 type="button"
@@ -457,75 +644,113 @@ export default function QuizzesLibraryPage() {
                 className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground"
               >
                 <IconRefresh className="size-4" />
-                Thử lại
+                {t("common.retry")}
               </button>
             </div>
           ) : communityQuizzes.length === 0 ? (
             <div className="rounded-xl border border-border bg-surface p-10 text-center space-y-2">
               <p className="text-base font-medium text-foreground">
-                Chưa có bộ đề công khai nào
+                {t("library.communityEmptyTitle")}
               </p>
               <p className="text-sm text-muted">
-                Hãy là người đầu tiên chia sẻ bộ đề của bạn lên Thư viện cộng đồng.
+                {t("library.communityEmptyDesc")}
               </p>
             </div>
           ) : (
-            <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {communityQuizzes.map((quiz) => {
                 const isOwner = canManageCommunityQuiz(
                   quiz.owner_id,
                   currentUserId,
                 );
+                const isMenuOpen = openMenuId === `c-${quiz.id}`;
                 return (
                   <li
                     key={quiz.id}
-                    className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 space-y-4 transition-colors hover:border-border-strong"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleCardClick(quiz.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleCardClick(quiz.id);
+                      }
+                    }}
+                    className="group relative flex cursor-pointer flex-col justify-between rounded-xl border border-border bg-surface p-5 space-y-3 transition-all hover:border-blue-300 hover:shadow-xs"
                   >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5 text-xs">
                         {quiz.subject_tag ? (
                           <span className="truncate rounded-full bg-primary-light px-2.5 py-0.5 font-medium text-primary">
                             {quiz.subject_tag}
                           </span>
                         ) : (
-                          <span className="text-muted">Cộng đồng</span>
+                          <span className="rounded-full bg-background px-2.5 py-0.5 text-muted">
+                            {t("library.communityTag")}
+                          </span>
                         )}
-                        <span className="shrink-0 tabular-nums text-muted">
-                          {quiz.question_count} câu
+                        <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                          {t("common.public")}
                         </span>
                       </div>
 
-                      <h2 className="text-base font-semibold leading-snug text-foreground line-clamp-2">
-                        {quiz.title}
-                      </h2>
+                      <div className="relative shrink-0">
+                        <button
+                          type="button"
+                          aria-label={t("library.communityOptionsAria", { title: quiz.title })}
+                          aria-expanded={isMenuOpen}
+                          onClick={(e) => handleMenuButtonClick(e, `c-${quiz.id}`)}
+                          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-item-hover hover:text-foreground"
+                        >
+                          <IconMoreHorizontal className="size-4" />
+                        </button>
 
-                      {quiz.description ? (
-                        <p className="text-sm text-muted line-clamp-2">
-                          {quiz.description}
-                        </p>
-                      ) : null}
-
-                      <p className="flex items-center gap-1.5 text-xs text-muted">
-                        <IconUser className="size-3.5 shrink-0" />
-                        <span className="truncate">{quiz.author_name}</span>
-                      </p>
+                        {isMenuOpen ? (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute right-0 top-9 z-30 w-44 rounded-xl border border-border bg-surface p-1 shadow-lg"
+                          >
+                            <Link
+                              href={`/study/${quiz.id}?mode=practice`}
+                              onClick={() => setOpenMenuId(null)}
+                              className="flex h-9 items-center rounded-lg px-3 text-xs font-medium text-foreground hover:bg-item-hover"
+                            >
+                              {t("library.practiceNow")}
+                            </Link>
+                            <Link
+                              href={`/study/${quiz.id}/flashcards`}
+                              onClick={() => setOpenMenuId(null)}
+                              className="flex h-9 items-center rounded-lg px-3 text-xs font-medium text-foreground hover:bg-item-hover"
+                            >
+                              {t("library.studyFlashcards")}
+                            </Link>
+                            {isOwner ? (
+                              <Link
+                                href={`/editor/${quiz.id}`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="flex h-9 items-center rounded-lg px-3 text-xs font-medium text-foreground hover:bg-item-hover"
+                              >
+                                {t("library.editQuestions")}
+                              </Link>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2 border-t border-border pt-3">
-                      <Link
-                        href={`/study/${quiz.id}`}
-                        className="inline-flex h-9 flex-1 items-center justify-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
-                      >
-                        Làm bài ngay
-                      </Link>
-                      {isOwner ? (
-                        <Link
-                          href={`/editor/${quiz.id}`}
-                          className="inline-flex h-9 items-center justify-center rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
-                        >
-                          Sửa
-                        </Link>
-                      ) : null}
+                    <h2 className="text-base font-semibold leading-snug text-foreground line-clamp-2 group-hover:text-blue-600 transition-colors">
+                      {quiz.title}
+                    </h2>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                      <span className="tabular-nums">
+                        {t("common.questionsCount", { count: quiz.question_count })}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex min-w-0 items-center gap-1">
+                        <IconUser className="size-3.5 shrink-0" />
+                        <span className="truncate">{quiz.author_name}</span>
+                      </span>
                     </div>
                   </li>
                 );
@@ -534,6 +759,254 @@ export default function QuizzesLibraryPage() {
           )}
         </div>
       )}
+
+      {/* Modal Nhập mã bộ đề */}
+      {joinModalOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
+          onClick={() => setJoinModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="join-modal-title"
+            className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-lg space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2 id="join-modal-title" className="text-base font-semibold text-foreground">
+                {t("library.joinModalTitle")}
+              </h2>
+              <p className="text-xs text-muted">
+                {t("library.joinModalDesc")}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 rounded-xl border border-border bg-background/60 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setJoinMode("quiz");
+                  setBattleJoinError(null);
+                }}
+                className={`h-8 cursor-pointer rounded-lg text-xs font-semibold transition-colors ${
+                  joinMode === "quiz"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                {t("library.joinTabQuiz")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setJoinMode("battle");
+                  setBattleJoinError(null);
+                }}
+                className={`h-8 cursor-pointer rounded-lg text-xs font-semibold transition-colors ${
+                  joinMode === "battle"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                {t("library.joinTabBattle")}
+              </button>
+            </div>
+
+            {(joinMode === "quiz" ? joinByCodeError?.message : battleJoinError) ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+              >
+                {joinMode === "quiz" ? joinByCodeError?.message : battleJoinError}
+              </div>
+            ) : null}
+
+            <input
+              type="text"
+              aria-label={t("library.joinInputAria")}
+              value={joinCodeInput}
+              onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+              placeholder={t("library.joinInputPlaceholder")}
+              maxLength={12}
+              autoFocus
+              className="h-11 w-full rounded-xl border border-border-strong bg-background px-4 text-center font-mono text-lg font-bold uppercase tracking-[0.2em] text-foreground placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-muted outline-hidden focus:border-focus focus:ring-2 focus:ring-focus"
+            />
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isJoiningByCode}
+                onClick={() => setJoinModalOpen(false)}
+                className="h-9 cursor-pointer rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground hover:bg-button-hover"
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isJoiningByCode ||
+                  isJoiningBattle ||
+                  joinCodeInput.trim().length < 4
+                }
+                onClick={() => void handleConfirmJoin()}
+                className="h-9 cursor-pointer rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {isJoiningByCode || isJoiningBattle
+                  ? t("library.joining")
+                  : joinMode === "battle"
+                    ? t("library.enterBattle")
+                    : t("library.joinConfirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal Trộn đề thi (Exam Mixer) */}
+      {mixModalOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4"
+          onClick={() => setMixModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mix-modal-title"
+            className="w-full max-w-lg rounded-2xl border border-border bg-surface p-6 shadow-lg space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2 id="mix-modal-title" className="text-base font-semibold text-foreground">
+                {t("library.mixModalTitle")}
+              </h2>
+              <p className="text-xs text-muted">
+                {t("library.mixModalDesc")}
+              </p>
+            </div>
+
+            {mixValidationError || mixError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+              >
+                {mixValidationError ?? mixError?.message}
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="mix-quiz-title"
+                className="block text-xs font-medium text-foreground"
+              >
+                {t("library.mixTitleLabel")}
+              </label>
+              <input
+                id="mix-quiz-title"
+                type="text"
+                value={mixTitle}
+                onChange={(e) => setMixTitle(e.target.value)}
+                placeholder={t("library.mixTitlePlaceholder")}
+                className="h-9 w-full rounded-lg border border-border-strong bg-background px-3 text-sm text-foreground placeholder:text-muted outline-hidden focus:border-focus focus:ring-2 focus:ring-focus"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-foreground">{t("library.mixSourcesLabel")}</span>
+                <span className="tabular-nums text-muted">
+                  {t("library.mixTotalPrefix")}{" "}
+                  <strong className="text-foreground">{totalMixedQuestions}</strong>{" "}
+                  {t("library.questionUnitShort")}
+                </span>
+              </div>
+
+              {mixableQuizzes.length === 0 ? (
+                <p className="rounded-xl border border-border bg-background/50 p-4 text-center text-xs text-muted">
+                  {t("library.mixNoSources")}
+                </p>
+              ) : (
+                <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+                  {mixableQuizzes.map((q) => {
+                    const count = mixCounts[q.id] ?? 0;
+                    const checked = count > 0;
+                    return (
+                      <div
+                        key={q.id}
+                        className={`flex items-center justify-between gap-3 rounded-xl border p-3 transition-colors ${
+                          checked
+                            ? "border-primary bg-primary-light/40"
+                            : "border-border bg-background/40"
+                        }`}
+                      >
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleMixSource(q.id, q.question_count)}
+                            className="size-4 shrink-0 accent-primary"
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate text-xs font-semibold text-foreground">
+                              {q.title}
+                            </span>
+                            <span className="block text-[11px] tabular-nums text-muted">
+                              {t("library.mixMaxCount", { count: q.question_count })}
+                            </span>
+                          </span>
+                        </label>
+                        {checked ? (
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={1}
+                              max={q.question_count}
+                              aria-label={t("library.mixCountAria", { title: q.title })}
+                              value={count}
+                              onChange={(e) =>
+                                updateMixSourceCount(
+                                  q.id,
+                                  Number(e.target.value),
+                                  q.question_count,
+                                )
+                              }
+                              className="h-8 w-16 rounded-lg border border-border-strong bg-surface px-2 text-center text-xs font-semibold tabular-nums text-foreground"
+                            />
+                            <span className="text-[11px] text-muted">
+                              {t("library.questionUnitShort")}
+                            </span>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isMixing}
+                onClick={() => setMixModalOpen(false)}
+                className="h-9 cursor-pointer rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground hover:bg-button-hover"
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={isMixing || selectedMixSources.length === 0}
+                onClick={() => void handleConfirmMix()}
+                className="h-9 cursor-pointer rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {isMixing
+                  ? t("library.mixing")
+                  : t("library.mixSubmit", { count: totalMixedQuestions })}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

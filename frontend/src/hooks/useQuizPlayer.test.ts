@@ -17,16 +17,21 @@ import {
   computeIncompleteQuestions,
   countQuestionsByType,
   extractWrongQuestionIdsFromResult,
+  formatDisplayOptions,
   formatDuration,
   getDefaultSelectedQuestionTypes,
   getQuestionCompletionState,
   getSubQuestionAnswer,
   hasOptionBasedQuestionTypes,
+  isQuestionAnswerDirty,
+  isQuestionAnswerSaved,
   loadQuizProgress,
   prepareSessionQuestions,
+  resolveStudyKeyboardShortcut,
   saveQuizProgress,
   setSubQuestionAnswer,
   shuffleArray,
+  stripOptionPrefix,
   type AutosaveState,
   type PlayableQuestion,
   type StorageLike,
@@ -461,13 +466,13 @@ describe("weak questions aggregation & timer helpers", () => {
     expect(source).toContain("lg:hidden");
 
     // 2. Ký hiệu Đánh dấu xem lại có trên ô số câu hỏi và trong chú thích (legend)
-    expect(source).toContain('aria-label="Đã đánh dấu xem lại"');
-    expect(source).toContain("Đánh dấu xem lại");
+    expect(source).toContain('aria-label={t("study.flagged")}');
+    expect(source).toContain('t("study.flagForReview")');
 
     // 3. Layout dùng items-start và không còn min-h-[460px] gây khoảng trắng thừa
     expect(source).toContain("items-start");
     expect(source).not.toContain("min-h-[460px]");
-    expect(source).toContain("Lọc: {activeFilterLabel}");
+    expect(source).toContain('t("study.filterBadge"');
     expect(source).toContain("disabled={!canCheckCurrentAnswer}");
   });
 
@@ -570,5 +575,156 @@ describe("weak questions aggregation & timer helpers", () => {
     expect(canCheckPracticeAnswer(longWithSubs, [])).toBe(false);
     expect(canCheckPracticeAnswer(longWithSubs, ["a::   "])).toBe(false);
     expect(canCheckPracticeAnswer(longWithSubs, ["a::Answer A"])).toBe(true);
+  });
+
+  it("strips old option prefixes, shuffles deterministically by seed, keeps A-D display labels, and preserves original_key", () => {
+    expect(stripOptionPrefix("A. Foo")).toBe("Foo");
+    expect(stripOptionPrefix("B) Bar")).toBe("Bar");
+    expect(stripOptionPrefix("c: Baz")).toBe("Baz");
+    expect(stripOptionPrefix("  D - Qux")).toBe("Qux");
+    expect(stripOptionPrefix("Plain content")).toBe("Plain content");
+
+    const rawOptions = [
+      { id: "A", label: "A", content: "A. Option Alpha" },
+      { id: "B", label: "B", content: "B) Option Beta" },
+      { id: "C", label: "C", content: "c: Option Gamma" },
+      { id: "D", label: "D", content: "D - Option Delta" },
+    ];
+
+    const seed = "attempt-123:question-456";
+    const run1 = formatDisplayOptions(rawOptions, { shuffle: true, seed });
+    const run2 = formatDisplayOptions(rawOptions, { shuffle: true, seed });
+
+    // Ổn định sau F5 với cùng seed
+    expect(run1).toEqual(run2);
+    // Nhãn hiển thị luôn cố định A, B, C, D từ trên xuống
+    expect(run1.map((o) => o.display_label)).toEqual(["A", "B", "C", "D"]);
+    // Nội dung đã bỏ sạch tiền tố cũ A./B)/c:/D-
+    for (const opt of run1) {
+      expect(opt.content.startsWith("Option ")).toBe(true);
+    }
+    // Giá trị nộp (id / original_key) vẫn map đúng về option gốc
+    const alpha = run1.find((o) => o.content === "Option Alpha");
+    const gamma = run1.find((o) => o.content === "Option Gamma");
+    expect(alpha?.id).toBe("A");
+    expect(gamma?.id).toBe("C");
+  });
+
+  it("tracks short_answer dirty/saved state (partial -> complete -> partial) while multiple_choice jumps straight to complete", () => {
+    const shortQ: PlayableQuestion = {
+      id: "550e8400-e29b-41d4-a716-446655440091",
+      order_index: 1,
+      question_type: "short_answer",
+      stem: "Define SQA",
+      context_text: null,
+      sub_questions: [],
+      options: [],
+      correct_answers: ["Software Quality Assurance"],
+      explanation: null,
+      image_url: null,
+      source_page: 1,
+    };
+    const mcQ: PlayableQuestion = {
+      id: "550e8400-e29b-41d4-a716-446655440092",
+      order_index: 2,
+      question_type: "multiple_choice",
+      stem: "Pick two",
+      context_text: null,
+      sub_questions: [],
+      options: [
+        { id: "A", label: "A", content: "One" },
+        { id: "B", label: "B", content: "Two" },
+      ],
+      correct_answers: ["A"],
+      explanation: null,
+      image_url: null,
+      source_page: 1,
+    };
+
+    const savedMap: Record<string, string[]> = {};
+
+    // 1. short_answer chưa gõ -> unanswered
+    expect(getQuestionCompletionState(shortQ, [], savedMap).status).toBe("unanswered");
+
+    // 2. short_answer đã gõ nhưng chưa bấm Lưu -> partial (vàng cam) + dirty
+    const typed = ["Software Quality"];
+    expect(getQuestionCompletionState(shortQ, typed, savedMap).status).toBe("partial");
+    expect(isQuestionAnswerDirty(shortQ, typed, savedMap)).toBe(true);
+    expect(isQuestionAnswerSaved(shortQ, typed, savedMap)).toBe(false);
+
+    // 3. Bấm Lưu -> complete (xanh lá) + saved
+    savedMap[shortQ.id] = [...typed];
+    expect(getQuestionCompletionState(shortQ, typed, savedMap).status).toBe("complete");
+    expect(isQuestionAnswerDirty(shortQ, typed, savedMap)).toBe(false);
+    expect(isQuestionAnswerSaved(shortQ, typed, savedMap)).toBe(true);
+
+    // 4. Sửa lại text sau khi lưu -> quay về partial (vàng cam) + dirty
+    const edited = ["Software Quality Assurance"];
+    expect(getQuestionCompletionState(shortQ, edited, savedMap).status).toBe("partial");
+    expect(isQuestionAnswerDirty(shortQ, edited, savedMap)).toBe(true);
+
+    // 5. multiple_choice chọn xong chuyển thẳng complete, không bao giờ qua partial
+    expect(getQuestionCompletionState(mcQ, [], savedMap).status).toBe("unanswered");
+    expect(getQuestionCompletionState(mcQ, ["A"], savedMap).status).toBe("complete");
+  });
+
+  it("ignores ArrowLeft/ArrowRight while typing in textarea, supports Alt+Arrows, Esc blur, 1-4/A-D, Ctrl+Enter, and F", () => {
+    // Đang focus trong textarea: ArrowLeft / ArrowRight KHÔNG chuyển câu
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "ArrowLeft" },
+        { isTypingInInput: true, isOptionBasedQuestion: false, optionCount: 0 },
+      ),
+    ).toEqual({ type: "none" });
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "ArrowRight" },
+        { isTypingInInput: true, isOptionBasedQuestion: false, optionCount: 0 },
+      ),
+    ).toEqual({ type: "none" });
+
+    // Alt + ArrowLeft / ArrowRight chuyển câu mọi lúc kể cả khi đang gõ
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "ArrowRight", altKey: true },
+        { isTypingInInput: true, isOptionBasedQuestion: false, optionCount: 0 },
+      ),
+    ).toEqual({ type: "next_question" });
+
+    // Esc khi đang gõ -> blur khỏi ô nhập
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "Escape" },
+        { isTypingInInput: true, isOptionBasedQuestion: false, optionCount: 0 },
+      ),
+    ).toEqual({ type: "blur_input" });
+
+    // Ctrl + Enter -> lưu & kiểm tra
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "Enter", ctrlKey: true },
+        { isTypingInInput: true, isOptionBasedQuestion: false, optionCount: 0 },
+      ),
+    ).toEqual({ type: "save_and_check" });
+
+    // Không focus ô nhập: 1-4 / A-D chọn nhanh đáp án, F bật cờ xem lại
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "2" },
+        { isTypingInInput: false, isOptionBasedQuestion: true, optionCount: 4 },
+      ),
+    ).toEqual({ type: "select_option", optionIndex: 1 });
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "c" },
+        { isTypingInInput: false, isOptionBasedQuestion: true, optionCount: 4 },
+      ),
+    ).toEqual({ type: "select_option", optionIndex: 2 });
+    expect(
+      resolveStudyKeyboardShortcut(
+        { key: "f" },
+        { isTypingInInput: false, isOptionBasedQuestion: true, optionCount: 4 },
+      ),
+    ).toEqual({ type: "toggle_flag" });
   });
 });

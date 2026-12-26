@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { MathContent } from "@/components/MathContent";
 import {
   IconAlertTriangle,
@@ -19,18 +20,17 @@ import {
   type WeakWrongCountFilter,
 } from "@/hooks/useStudyAnalytics";
 import { formatDuration } from "@/lib/quiz-player-utils";
-import { QUESTION_TYPE_LABELS } from "@/types/quiz.schema";
 
 type HistoryTab = "attempts" | "weak";
 
 const ITEMS_PER_GROUP_PAGE = 10;
 
-function formatAttemptDate(iso: string): string {
+function formatAttemptDate(iso: string, locale: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
     return "—";
   }
-  return new Intl.DateTimeFormat("vi-VN", {
+  return new Intl.DateTimeFormat(locale, {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -42,9 +42,10 @@ function formatAttemptDate(iso: string): string {
 function computeAttemptDurationLabel(
   startedAt: string,
   submittedAt: string | null,
+  inProgressLabel: string,
 ): string {
   if (!submittedAt) {
-    return "Đang làm";
+    return inProgressLabel;
   }
   const startMs = Date.parse(startedAt);
   const endMs = Date.parse(submittedAt);
@@ -56,6 +57,8 @@ function computeAttemptDurationLabel(
 }
 
 export default function StudyHistoryPage() {
+  const { t, i18n } = useTranslation();
+  const dateLocale = i18n.language?.startsWith("en") ? "en-US" : "vi-VN";
   const {
     attempts,
     weakQuestions,
@@ -123,17 +126,17 @@ export default function StudyHistoryPage() {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold text-foreground">
-            Lịch sử làm bài & Câu hay sai
+            {t("history.title")}
           </h1>
           <p className="mt-1 max-w-[55ch] text-sm text-pretty text-muted">
-            Theo dõi điểm số qua từng lượt làm bài và ôn tập nhanh các câu bạn hay trả lời sai theo từng bộ đề.
+            {t("history.subtitle")}
           </p>
         </div>
         <Link
           href="/quizzes"
           className="inline-flex h-9 shrink-0 items-center rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
         >
-          Về thư viện bộ đề
+          {t("history.backToLibrary")}
         </Link>
       </header>
 
@@ -151,7 +154,7 @@ export default function StudyHistoryPage() {
             <div className="h-5 w-44 animate-pulse rounded bg-foreground/10" />
             <div className="h-16 w-full animate-pulse rounded-xl bg-foreground/5" />
           </div>
-          <p className="sr-only">Đang tải lịch sử làm bài và thống kê câu hay sai...</p>
+          <p className="sr-only">{t("history.loadingSr")}</p>
         </div>
       ) : isError ? (
         <div
@@ -159,10 +162,10 @@ export default function StudyHistoryPage() {
           className="rounded-xl border border-red-200 bg-red-50 p-5 space-y-3"
         >
           <p className="text-sm font-medium text-red-700">
-            Không thể tải dữ liệu thống kê
+            {t("history.loadErrorTitle")}
           </p>
           <p className="text-sm text-red-700">
-            {error?.message ?? "Lỗi không xác định."}
+            {error?.message ?? t("history.unknownError")}
           </p>
           <button
             type="button"
@@ -170,24 +173,24 @@ export default function StudyHistoryPage() {
             className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
             <IconRefresh className="size-4" />
-            Thử lại
+            {t("common.retry")}
           </button>
         </div>
       ) : (
         <div className="space-y-6">
           {/* Thanh thống kê nhanh trên cùng (4 thẻ) */}
           <section
-            aria-label="Thống kê nhanh"
+            aria-label={t("history.quickStatsAria")}
             className="grid grid-cols-2 gap-4 lg:grid-cols-4"
           >
             <div className="rounded-xl border border-border bg-surface p-4 space-y-1">
-              <p className="text-xs font-medium text-muted">Tổng lượt đã làm</p>
+              <p className="text-xs font-medium text-muted">{t("history.statTotalAttempts")}</p>
               <p className="text-2xl font-semibold tabular-nums text-foreground">
                 {stats.totalAttempts}
               </p>
             </div>
             <div className="rounded-xl border border-border bg-surface p-4 space-y-1">
-              <p className="text-xs font-medium text-muted">Điểm trung bình</p>
+              <p className="text-xs font-medium text-muted">{t("history.statAvgScore")}</p>
               <p className="text-2xl font-semibold tabular-nums text-foreground">
                 {stats.averageScore !== null ? `${stats.averageScore}` : "—"}
                 {stats.averageScore !== null ? (
@@ -196,13 +199,13 @@ export default function StudyHistoryPage() {
               </p>
             </div>
             <div className="rounded-xl border border-border bg-surface p-4 space-y-1">
-              <p className="text-xs font-medium text-muted">Tổng số câu hay sai</p>
+              <p className="text-xs font-medium text-muted">{t("history.statWeakQuestions")}</p>
               <p className="text-2xl font-semibold tabular-nums text-amber-700">
                 {stats.totalWeakQuestions}
               </p>
             </div>
             <div className="rounded-xl border border-border bg-surface p-4 space-y-1">
-              <p className="text-xs font-medium text-muted">Tỷ lệ hoàn thành</p>
+              <p className="text-xs font-medium text-muted">{t("history.statCompletionRate")}</p>
               <p className="text-2xl font-semibold tabular-nums text-emerald-700">
                 {stats.completionRate}%
               </p>
@@ -212,7 +215,7 @@ export default function StudyHistoryPage() {
           {/* Thanh chuyển 2 Tab rõ ràng */}
           <div
             role="tablist"
-            aria-label="Chế độ xem lịch sử"
+            aria-label={t("history.tablistAria")}
             className="inline-flex rounded-xl border border-border bg-surface p-1"
           >
             <button
@@ -227,7 +230,7 @@ export default function StudyHistoryPage() {
               }`}
             >
               <IconHistory className="size-4" />
-              Lịch sử các lần làm bài ({attempts.length})
+              {t("history.tabAttempts")} ({attempts.length})
             </button>
             <button
               type="button"
@@ -241,7 +244,7 @@ export default function StudyHistoryPage() {
               }`}
             >
               <IconAlertTriangle className="size-4" />
-              Câu hay sai ({weakQuestions.length})
+              {t("history.tabWeak")} ({weakQuestions.length})
             </button>
           </div>
 
@@ -249,7 +252,7 @@ export default function StudyHistoryPage() {
           {activeTab === "attempts" ? (
             <section
               role="tabpanel"
-              aria-label="Lịch sử các lần làm bài"
+              aria-label={t("history.tabAttempts")}
               className="rounded-xl border border-border bg-surface overflow-hidden"
             >
               {deleteAttemptError ? (
@@ -264,13 +267,13 @@ export default function StudyHistoryPage() {
               {attempts.length === 0 ? (
                 <div className="p-10 text-center space-y-3">
                   <p className="text-sm font-medium text-foreground">
-                    Bạn chưa thực hiện lượt làm bài nào
+                    {t("history.emptyAttemptsTitle")}
                   </p>
                   <Link
                     href="/quizzes"
                     className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
                   >
-                    Chọn bộ đề để bắt đầu
+                    {t("history.chooseQuizCta")}
                   </Link>
                 </div>
               ) : (
@@ -278,12 +281,12 @@ export default function StudyHistoryPage() {
                   <table className="w-full min-w-[720px] text-left text-sm">
                     <thead className="border-b border-border bg-background/60 text-xs font-medium text-muted">
                       <tr>
-                        <th className="px-4 py-3">Bộ đề</th>
-                        <th className="px-4 py-3">Chế độ</th>
-                        <th className="px-4 py-3">Kết quả</th>
-                        <th className="px-4 py-3">Thời gian</th>
-                        <th className="px-4 py-3">Ngày làm</th>
-                        <th className="px-4 py-3 text-right">Thao tác</th>
+                        <th className="px-4 py-3">{t("history.colQuiz")}</th>
+                        <th className="px-4 py-3">{t("history.colMode")}</th>
+                        <th className="px-4 py-3">{t("history.colResult")}</th>
+                        <th className="px-4 py-3">{t("history.colDuration")}</th>
+                        <th className="px-4 py-3">{t("history.colDate")}</th>
+                        <th className="px-4 py-3 text-right">{t("history.colActions")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -310,7 +313,9 @@ export default function StudyHistoryPage() {
                             </td>
                             <td className="px-4 py-3.5 text-xs text-muted">
                               <span className="rounded-md bg-background px-2 py-0.5 font-medium text-foreground">
-                                {attempt.mode === "exam" ? "Thi thử" : "Luyện tập"}
+                                {attempt.mode === "exam"
+                                  ? t("history.modeExam")
+                                  : t("history.modePractice")}
                               </span>
                             </td>
                             <td className="px-4 py-3.5 tabular-nums">
@@ -320,12 +325,18 @@ export default function StudyHistoryPage() {
                                 >
                                   {attempt.status === "submitted"
                                     ? `${score}/100`
-                                    : "Đang làm dở"}
+                                    : t("history.statusInProgress")}
                                 </span>
                                 <span className="text-xs text-muted">
                                   {attempt.status === "submitted"
-                                    ? `${attempt.correct_count}/${attempt.total_questions} câu`
-                                    : `${attempt.answered_count}/${attempt.total_questions} câu`}
+                                    ? t("history.questionRatio", {
+                                        count: attempt.correct_count,
+                                        total: attempt.total_questions,
+                                      })
+                                    : t("history.questionRatio", {
+                                        count: attempt.answered_count,
+                                        total: attempt.total_questions,
+                                      })}
                                 </span>
                               </div>
                             </td>
@@ -333,11 +344,13 @@ export default function StudyHistoryPage() {
                               {computeAttemptDurationLabel(
                                 attempt.started_at,
                                 attempt.submitted_at,
+                                t("history.inProgressDuration"),
                               )}
                             </td>
                             <td className="px-4 py-3.5 text-xs tabular-nums text-muted">
                               {formatAttemptDate(
                                 attempt.submitted_at ?? attempt.started_at,
+                                dateLocale,
                               )}
                             </td>
                             <td className="px-4 py-3.5 text-right">
@@ -348,7 +361,7 @@ export default function StudyHistoryPage() {
                                       href={`/study/${attempt.quiz_id}`}
                                       className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
                                     >
-                                      Tiếp tục làm
+                                      {t("history.continueAttempt")}
                                     </Link>
                                     <button
                                       type="button"
@@ -358,11 +371,13 @@ export default function StudyHistoryPage() {
                                           // Lỗi đã hiển thị qua deleteAttemptError
                                         });
                                       }}
-                                      aria-label={`Xóa lượt làm dở ${attempt.quiz_title}`}
+                                      aria-label={t("history.deleteAttemptAria", {
+                                        title: attempt.quiz_title,
+                                      })}
                                       className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border-strong bg-surface px-2.5 text-xs font-medium text-rose-700 transition-colors hover:border-red-200 hover:bg-red-50 disabled:opacity-50"
                                     >
                                       <IconTrash className="size-3.5" />
-                                      Xóa
+                                      {t("common.delete")}
                                     </button>
                                   </>
                                 ) : (
@@ -370,7 +385,7 @@ export default function StudyHistoryPage() {
                                     href={`/study/${attempt.quiz_id}`}
                                     className="inline-flex h-8 items-center rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
                                   >
-                                    Làm lại
+                                    {t("history.retake")}
                                   </Link>
                                 )}
                               </div>
@@ -387,7 +402,7 @@ export default function StudyHistoryPage() {
             /* TAB 2: Câu hay sai gom nhóm theo bộ đề (Collapsible Accordion) */
             <section
               role="tabpanel"
-              aria-label="Câu hay sai"
+              aria-label={t("history.tabWeak")}
               className="space-y-4"
             >
               {/* Thanh tìm kiếm & lọc mức độ hay sai */}
@@ -399,16 +414,16 @@ export default function StudyHistoryPage() {
                       type="search"
                       value={weakSearch}
                       onChange={(e) => setWeakSearch(e.target.value)}
-                      placeholder="Tìm theo tên bộ đề hoặc nội dung câu hỏi..."
+                      placeholder={t("history.weakSearchPlaceholder")}
                       className="h-9 w-full rounded-lg border border-border-strong bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(
                       [
-                        { id: "all", label: "Tất cả" },
-                        { id: "2+", label: "Sai ≥ 2 lần" },
-                        { id: "3+", label: "Sai ≥ 3 lần" },
+                        { id: "all", labelKey: "common.all" },
+                        { id: "2+", labelKey: "history.filterWrong2Plus" },
+                        { id: "3+", labelKey: "history.filterWrong3Plus" },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -421,7 +436,7 @@ export default function StudyHistoryPage() {
                             : "border-border-strong bg-surface text-muted hover:text-foreground"
                         }`}
                       >
-                        {opt.label}
+                        {t(opt.labelKey)}
                       </button>
                     ))}
                   </div>
@@ -431,16 +446,16 @@ export default function StudyHistoryPage() {
               {weakQuestions.length === 0 ? (
                 <div className="rounded-xl border border-border bg-surface p-10 text-center space-y-1.5">
                   <p className="text-sm font-medium text-foreground">
-                    Chưa có câu hỏi nào bị trả lời sai
+                    {t("history.emptyWeakTitle")}
                   </p>
                   <p className="text-sm text-muted">
-                    Hoàn thành một bài luyện tập hoặc thi thử để hệ thống tổng hợp các câu cần ôn lại.
+                    {t("history.emptyWeakDesc")}
                   </p>
                 </div>
               ) : weakGroups.length === 0 ? (
                 <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-2">
                   <p className="text-sm font-medium text-foreground">
-                    Không tìm thấy câu hay sai nào khớp bộ lọc
+                    {t("history.emptyWeakFilterTitle")}
                   </p>
                   <button
                     type="button"
@@ -450,7 +465,7 @@ export default function StudyHistoryPage() {
                     }}
                     className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground hover:bg-button-hover"
                   >
-                    Xóa bộ lọc
+                    {t("history.clearFilter")}
                   </button>
                 </div>
               ) : (
@@ -487,7 +502,9 @@ export default function StudyHistoryPage() {
                               {group.quiz_title}
                             </span>
                             <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium tabular-nums text-amber-800">
-                              {group.items.length} câu sai
+                              {t("history.wrongCountBadge", {
+                                count: group.items.length,
+                              })}
                             </span>
                           </button>
 
@@ -499,7 +516,9 @@ export default function StudyHistoryPage() {
                             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
                           >
                             <IconRefresh className="size-3.5" />
-                            Ôn {group.items.length} câu sai
+                            {t("history.reviewWrongGroup", {
+                              count: group.items.length,
+                            })}
                           </Link>
                         </div>
 
@@ -518,13 +537,15 @@ export default function StudyHistoryPage() {
                                       className="text-sm text-foreground line-clamp-2"
                                     />
                                     <span className="inline-flex items-center rounded-md bg-background px-2 py-0.5 text-[11px] font-medium text-muted">
-                                      {QUESTION_TYPE_LABELS[item.question_type]}
+                                      {t(`questionTypes.${item.question_type}`)}
                                     </span>
                                   </div>
 
                                   <div className="flex shrink-0 items-center gap-2.5">
                                     <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium tabular-nums text-red-700">
-                                      Sai {item.wrong_count} lần
+                                      {t("history.wrongTimesBadge", {
+                                        count: item.wrong_count,
+                                      })}
                                     </span>
                                     <Link
                                       href={buildRetryWrongUrl(item.quiz_id, [
@@ -532,7 +553,7 @@ export default function StudyHistoryPage() {
                                       ])}
                                       className="inline-flex h-8 items-center rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
                                     >
-                                      Ôn lại
+                                      {t("history.reviewOne")}
                                     </Link>
                                   </div>
                                 </li>
@@ -546,7 +567,9 @@ export default function StudyHistoryPage() {
                                   onClick={() => showMoreInGroup(group.quiz_id)}
                                   className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
                                 >
-                                  Xem thêm (còn {remainingCount} câu)
+                                  {t("history.showMore", {
+                                    count: remainingCount,
+                                  })}
                                 </button>
                               </div>
                             ) : null}

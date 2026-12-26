@@ -3,8 +3,12 @@
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { AnswerDiffView } from "@/components/AnswerDiffView";
+import { CommunityMnemonicsBox } from "@/components/CommunityMnemonicsBox";
 import { MathContent } from "@/components/MathContent";
+import { PomodoroWidget } from "@/components/PomodoroWidget";
+import { QuestionAnnotationControls } from "@/components/QuestionAnnotationControls";
 import {
   IconAlertTriangle,
   IconCheckCircle,
@@ -13,6 +17,7 @@ import {
   IconRefresh,
   IconSparkles,
 } from "@/components/ui/Icons";
+import { useAnnotations } from "@/hooks/useAnnotations";
 import { useQuizPlayer } from "@/hooks/useQuizPlayer";
 import { useQuizTimer } from "@/hooks/useQuizTimer";
 import {
@@ -23,17 +28,22 @@ import {
 import {
   canCheckPracticeAnswer,
   computeActiveFilterLabel,
+  formatDisplayOptions,
   formatDuration,
   getQuestionCompletionState,
   getSubQuestionAnswer,
+  isQuestionAnswerDirty,
+  isQuestionAnswerSaved,
+  isTextBasedQuestionType,
+  resolveStudyKeyboardShortcut,
 } from "@/lib/quiz-player-utils";
 import {
   ALL_QUESTION_TYPES,
-  QUESTION_TYPE_LABELS,
   type QuizMode,
 } from "@/types/quiz.schema";
 
 export default function StudyQuizPage() {
+  const { t } = useTranslation();
   const params = useParams<{ quizId: string }>();
   const searchParams = useSearchParams();
   const quizId = typeof params?.quizId === "string" ? params.quizId : "";
@@ -54,10 +64,14 @@ export default function StudyQuizPage() {
     return ids.length > 0 ? ids : undefined;
   }, [searchParams]);
 
+  const initialBookmarkedOnly = searchParams.get("bookmarked") === "1";
+
   const player = useQuizPlayer(quizId, {
     initialMode,
     initialQuestionIds,
+    initialBookmarkedOnly,
   });
+  const annotations = useAnnotations(quizId);
 
   const timer = useQuizTimer({
     durationSeconds: player.activeMode === "exam" ? player.timeLimitSeconds : null,
@@ -90,33 +104,52 @@ export default function StudyQuizPage() {
     function handlePlayShortcut(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       const tagName = target?.tagName?.toLowerCase();
-      const isTyping =
+      const isTypingInInput = Boolean(
         tagName === "input" ||
-        tagName === "textarea" ||
-        target?.isContentEditable;
+          tagName === "textarea" ||
+          target?.isContentEditable,
+      );
 
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-        const q = player.currentQuestion;
+      const q = player.currentQuestion;
+      const isOptionBased = Boolean(
+        q && !isTextBasedQuestionType(q.question_type) && q.options.length > 0,
+      );
+
+      const action = resolveStudyKeyboardShortcut(e, {
+        isTypingInInput,
+        isOptionBasedQuestion: isOptionBased,
+        optionCount: q?.options.length ?? 0,
+      });
+
+      if (action.type === "none") {
+        return;
+      }
+
+      e.preventDefault();
+      if (action.type === "blur_input") {
+        target?.blur();
+      } else if (action.type === "prev_question") {
+        player.prevQuestion();
+      } else if (action.type === "next_question") {
+        player.nextQuestion();
+      } else if (action.type === "toggle_flag" && q) {
+        player.toggleFlag(q.id);
+      } else if (action.type === "select_option" && q) {
+        const displayOpts = formatDisplayOptions(q.options);
+        const picked = displayOpts[action.optionIndex];
+        if (picked) {
+          player.selectAnswer(q, picked.id);
+        }
+      } else if (action.type === "save_and_check" && q) {
+        if (isTextBasedQuestionType(q.question_type)) {
+          player.saveTextAnswer(q.id);
+        }
         if (
-          q &&
           player.activeMode === "practice" &&
           canCheckPracticeAnswer(q, player.answers[q.id])
         ) {
-          e.preventDefault();
           player.revealPracticeAnswer(q.id);
         }
-        return;
-      }
-
-      if (isTyping) {
-        return;
-      }
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        player.prevQuestion();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        player.nextQuestion();
       }
     }
     window.addEventListener("keydown", handlePlayShortcut);
@@ -131,7 +164,7 @@ export default function StudyQuizPage() {
         <div role="status" className="rounded-xl border border-border bg-surface p-6 space-y-4">
           <div className="h-5 w-44 animate-pulse rounded bg-foreground/10" />
           <div className="h-24 w-full animate-pulse rounded-xl bg-foreground/5" />
-          <p className="sr-only">Đang tải thông tin bộ đề...</p>
+          <p className="sr-only">{t("study.loadingOverviewSr")}</p>
         </div>
       </main>
     );
@@ -141,14 +174,14 @@ export default function StudyQuizPage() {
   if (player.isOverviewError) {
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        <h1 className="text-xl font-semibold text-foreground">Làm bài kiểm tra</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("study.pageTitleFallback")}</h1>
         <div
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-5 space-y-3"
         >
-          <p className="text-sm font-medium text-red-700">Không thể tải bộ đề</p>
+          <p className="text-sm font-medium text-red-700">{t("study.loadErrorTitle")}</p>
           <p className="text-sm text-red-700">
-            {player.overviewError?.message ?? "Lỗi không xác định."}
+            {player.overviewError?.message ?? t("study.unknownError")}
           </p>
           <button
             type="button"
@@ -156,7 +189,7 @@ export default function StudyQuizPage() {
             className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
             <IconRefresh className="size-4" />
-            Thử lại
+            {t("common.retry")}
           </button>
         </div>
       </main>
@@ -167,16 +200,16 @@ export default function StudyQuizPage() {
   if (player.isNotFound || !player.overview) {
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        <h1 className="text-xl font-semibold text-foreground">Làm bài kiểm tra</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("study.pageTitleFallback")}</h1>
         <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-3">
           <p className="text-base font-medium text-foreground">
-            Không tìm thấy bộ đề này
+            {t("study.notFoundTitle")}
           </p>
           <Link
             href="/quizzes"
             className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
           >
-            Quay lại thư viện bộ đề
+            {t("study.backToLibrary")}
           </Link>
         </div>
       </main>
@@ -186,26 +219,26 @@ export default function StudyQuizPage() {
   // PHASE A: CẤU HÌNH TRƯỚC KHI LÀM BÀI
   if (player.phase === "config") {
     const activeTypeBreakdown = ALL_QUESTION_TYPES.filter(
-      (t) => (player.questionTypeCounts[t] ?? 0) > 0,
+      (qType) => (player.questionTypeCounts[qType] ?? 0) > 0,
     );
 
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
         <header className="space-y-1">
           <Link
-            href="/quizzes"
+            href={`/quizzes/${quizId}`}
             className="text-xs font-medium text-muted hover:text-foreground"
           >
-            Thư viện bộ đề ›
+            {t("study.backToQuizDetail")}
           </Link>
           <h1 className="text-xl font-semibold text-foreground">
             {player.overview.title}
           </h1>
           <p className="text-sm tabular-nums text-muted">
             {player.overview.subject_tag ? `${player.overview.subject_tag} · ` : ""}
-            {player.overview.question_count} câu hỏi
+            {t("common.questionsCount", { count: player.overview.question_count })}
             {initialQuestionIds
-              ? ` · Đang chọn ôn lại ${initialQuestionIds.length} câu sai`
+              ? ` · ${t("study.retryWrongSubset", { count: initialQuestionIds.length })}`
               : ""}
           </p>
         </header>
@@ -221,12 +254,17 @@ export default function StudyQuizPage() {
           >
             <div className="space-y-0.5">
               <p className="text-sm font-semibold text-amber-800">
-                Phát hiện bài làm đang dang dở (đã tự động lưu)
+                {t("study.savedDraftTitle")}
               </p>
               <p className="text-xs tabular-nums text-amber-800/80">
-                Chế độ: {player.savedDraft.mode === "exam" ? "Thi thử" : "Luyện tập"} ·{" "}
-                {Object.keys(player.savedDraft.answers).length}/
-                {player.savedDraft.questions.length} câu đã trả lời
+                {t("study.savedDraftMeta", {
+                  mode:
+                    player.savedDraft.mode === "exam"
+                      ? t("study.examBadge")
+                      : t("study.practiceBadge"),
+                  answered: Object.keys(player.savedDraft.answers).length,
+                  total: player.savedDraft.questions.length,
+                })}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -235,14 +273,14 @@ export default function StudyQuizPage() {
                 onClick={player.resumeSavedProgress}
                 className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
               >
-                Tiếp tục bài làm dở
+                {t("study.resumeDraft")}
               </button>
               <button
                 type="button"
                 onClick={player.discardSavedProgress}
                 className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
               >
-                Bỏ bản lưu tạm
+                {t("study.discardDraft")}
               </button>
             </div>
           </section>
@@ -264,7 +302,7 @@ export default function StudyQuizPage() {
               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover"
             >
               <IconRefresh className="size-3.5" />
-              Thử lại
+              {t("common.retry")}
             </button>
           </div>
         ) : null}
@@ -274,12 +312,12 @@ export default function StudyQuizPage() {
           className="rounded-xl border border-border bg-surface p-5 space-y-5"
         >
           <h2 id="session-config-heading" className="text-base font-semibold text-foreground">
-            Cấu hình lượt làm bài
+            {t("study.configHeading")}
           </h2>
 
           <fieldset className="space-y-2.5">
             <legend className="text-sm font-medium text-foreground">
-              Chọn chế độ làm bài
+              {t("study.chooseModeLegend")}
             </legend>
             <div className="grid gap-3 sm:grid-cols-2">
               <label
@@ -297,10 +335,10 @@ export default function StudyQuizPage() {
                     onChange={() => player.updateConfig({ mode: "practice" })}
                     className="size-4 accent-primary"
                   />
-                  Luyện tập (Practice Mode)
+                  {t("study.practiceModeTitle")}
                 </span>
                 <span className="pl-6 text-xs text-muted">
-                  Xem đáp án đúng và gọi giải thích AI ngay từng câu.
+                  {t("study.practiceModeDesc")}
                 </span>
               </label>
 
@@ -319,10 +357,10 @@ export default function StudyQuizPage() {
                     onChange={() => player.updateConfig({ mode: "exam" })}
                     className="size-4 accent-primary"
                   />
-                  Thi thử (Exam Mode)
+                  {t("study.examModeTitle")}
                 </span>
                 <span className="pl-6 text-xs text-muted">
-                  Ẩn hoàn toàn đáp án đến khi nộp, có đếm ngược tự nộp bài.
+                  {t("study.examModeDesc")}
                 </span>
               </label>
             </div>
@@ -333,14 +371,14 @@ export default function StudyQuizPage() {
             <fieldset className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <legend className="text-sm font-medium text-foreground">
-                  Chọn loại câu hỏi
+                  {t("study.selectTypesLegend")}
                 </legend>
                 <button
                   type="button"
                   onClick={player.selectAllQuestionTypes}
                   className="cursor-pointer text-xs font-medium text-primary transition-colors hover:underline"
                 >
-                  Chọn tất cả
+                  {t("study.selectAllTypes")}
                 </button>
               </div>
 
@@ -367,7 +405,7 @@ export default function StudyQuizPage() {
                         onChange={() => player.toggleQuestionType(type)}
                         className="size-3.5 accent-primary disabled:cursor-not-allowed"
                       />
-                      <span>{QUESTION_TYPE_LABELS[type]}</span>
+                      <span>{t(`questionTypes.${type}`)}</span>
                       <span className="tabular-nums opacity-75">({count})</span>
                     </label>
                   );
@@ -376,13 +414,24 @@ export default function StudyQuizPage() {
 
               {player.selectedQuestionTypes.length === 0 ? (
                 <p role="alert" className="text-xs font-medium text-rose-700">
-                  Vui lòng chọn ít nhất 1 loại câu hỏi.
+                  {t("study.selectAtLeastOneType")}
                 </p>
               ) : null}
             </fieldset>
           ) : null}
 
           <div className="flex flex-wrap gap-6 text-sm">
+            {!initialQuestionIds && annotations.bookmarkedCount > 0 ? (
+              <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-amber-800">
+                <input
+                  type="checkbox"
+                  checked={player.bookmarkedOnly}
+                  onChange={(e) => player.setBookmarkedOnly(e.target.checked)}
+                  className="size-4 accent-amber-600"
+                />
+                {t("study.bookmarkedOnlyLabel", { count: annotations.bookmarkedCount })}
+              </label>
+            ) : null}
             <label className="inline-flex cursor-pointer items-center gap-2 text-foreground">
               <input
                 type="checkbox"
@@ -392,7 +441,7 @@ export default function StudyQuizPage() {
                 }
                 className="size-4 accent-primary"
               />
-              Trộn thứ tự câu hỏi
+              {t("study.shuffleQuestions")}
             </label>
             <label
               className={`inline-flex items-center gap-2 ${
@@ -412,10 +461,10 @@ export default function StudyQuizPage() {
                 }
                 className="size-4 accent-primary disabled:cursor-not-allowed"
               />
-              <span>Trộn thứ tự đáp án</span>
+              <span>{t("study.shuffleOptions")}</span>
               {!player.hasOptionBasedQuestions ? (
                 <span className="text-xs text-muted">
-                  (Chỉ áp dụng cho câu có lựa chọn)
+                  {t("study.shuffleOptionsHint")}
                 </span>
               ) : null}
             </label>
@@ -425,7 +474,7 @@ export default function StudyQuizPage() {
             {!initialQuestionIds ? (
               <div className="space-y-1.5">
                 <label htmlFor="cfg-limit" className="block text-xs font-medium text-muted">
-                  Giới hạn số câu (tối đa {player.availableQuestionCount})
+                  {t("study.questionLimitLabel", { max: player.availableQuestionCount })}
                 </label>
                 <input
                   id="cfg-limit"
@@ -433,7 +482,9 @@ export default function StudyQuizPage() {
                   min={1}
                   max={Math.max(1, player.availableQuestionCount)}
                   disabled={player.availableQuestionCount === 0}
-                  placeholder={`Tất cả ${player.availableQuestionCount} câu`}
+                  placeholder={t("study.questionLimitPlaceholder", {
+                    count: player.availableQuestionCount,
+                  })}
                   value={player.config.questionLimit ?? ""}
                   onChange={(e) => {
                     const raw = e.target.value.trim();
@@ -453,13 +504,13 @@ export default function StudyQuizPage() {
             {player.config.mode === "exam" ? (
               <div className="space-y-1.5">
                 <label htmlFor="cfg-time" className="block text-xs font-medium text-muted">
-                  Thời gian làm bài (phút)
+                  {t("study.timeLimitLabel")}
                 </label>
                 <input
                   id="cfg-time"
                   type="number"
                   min={1}
-                  placeholder="Không giới hạn"
+                  placeholder={t("study.noTimeLimit")}
                   value={player.config.timeLimitMinutes ?? ""}
                   onChange={(e) => {
                     const raw = e.target.value.trim();
@@ -485,7 +536,7 @@ export default function StudyQuizPage() {
             }}
             className="inline-flex h-11 md:h-10 cursor-pointer items-center justify-center rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {player.isStarting ? "Đang khởi tạo đề thi..." : "Bắt đầu làm bài"}
+            {player.isStarting ? t("study.startingSession") : t("study.startSession")}
           </button>
         </section>
           </div>
@@ -500,7 +551,7 @@ export default function StudyQuizPage() {
                 id="quiz-stats-heading"
                 className="text-base font-semibold text-foreground"
               >
-                Thông tin & Thống kê bộ đề
+                {t("study.statsHeading")}
               </h2>
               {player.overview.subject_tag ? (
                 <span className="truncate rounded-full bg-primary-light px-2.5 py-0.5 text-xs font-medium text-primary">
@@ -518,13 +569,13 @@ export default function StudyQuizPage() {
                 <p className="text-lg font-semibold tabular-nums text-foreground">
                   {player.overview.question_count}
                 </p>
-                <p className="text-[11px] text-muted">Tổng số câu</p>
+                <p className="text-[11px] text-muted">{t("study.statTotalQuestions")}</p>
               </div>
               <div className="rounded-xl bg-background p-3">
                 <p className="text-lg font-semibold tabular-nums text-foreground">
                   {player.overview.submitted_attempts_count}
                 </p>
-                <p className="text-[11px] text-muted">Lần đã làm</p>
+                <p className="text-[11px] text-muted">{t("study.statAttempts")}</p>
               </div>
               <div className="rounded-xl bg-background p-3">
                 <p className="text-lg font-semibold tabular-nums text-foreground">
@@ -532,16 +583,16 @@ export default function StudyQuizPage() {
                     ? `${player.overview.best_score}`
                     : "—"}
                 </p>
-                <p className="text-[11px] text-muted">Điểm cao nhất</p>
+                <p className="text-[11px] text-muted">{t("study.statBestScore")}</p>
               </div>
             </div>
 
             <div className="space-y-2.5 border-t border-border pt-4">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Phân bổ theo loại câu hỏi
+                {t("study.typeBreakdownHeading")}
               </h3>
               {activeTypeBreakdown.length === 0 ? (
-                <p className="text-xs text-muted">Bộ đề chưa có câu hỏi nào.</p>
+                <p className="text-xs text-muted">{t("study.noQuestionsInQuiz")}</p>
               ) : (
                 <ul className="space-y-2">
                   {activeTypeBreakdown.map((type) => {
@@ -556,10 +607,10 @@ export default function StudyQuizPage() {
                       <li key={type} className="space-y-1">
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-foreground">
-                            {QUESTION_TYPE_LABELS[type]}
+                            {t(`questionTypes.${type}`)}
                           </span>
                           <span className="font-medium tabular-nums text-muted">
-                            {count} câu ({pct}%)
+                            {t("study.typeCountPct", { count, pct })}
                           </span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
@@ -580,7 +631,7 @@ export default function StudyQuizPage() {
                 href={`/editor/${quizId}`}
                 className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
               >
-                Chỉnh sửa bộ đề
+                {t("study.editQuiz")}
               </Link>
             </div>
           </aside>
@@ -600,23 +651,25 @@ export default function StudyQuizPage() {
         <header className="rounded-xl border border-border bg-surface p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted">
-              Kết quả bài làm · {player.quizTitle}
+              {t("study.resultHeader", { title: player.quizTitle })}
             </span>
             <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-700">
-              {player.submitResult.mode === "exam" ? "Exam Mode" : "Practice Mode"}
+              {player.submitResult.mode === "exam"
+                ? t("study.examModeTag")
+                : t("study.practiceModeTag")}
             </span>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl bg-background p-4">
-              <p className="text-xs text-muted">Điểm số</p>
+              <p className="text-xs text-muted">{t("study.scoreLabel")}</p>
               <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
                 {player.submitResult.score}{" "}
                 <span className="text-sm font-normal text-muted">/ 100</span>
               </p>
             </div>
             <div className="rounded-xl bg-background p-4">
-              <p className="text-xs text-muted">Số câu đúng</p>
+              <p className="text-xs text-muted">{t("study.correctCountLabel")}</p>
               <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
                 {player.submitResult.correct_count}{" "}
                 <span className="text-sm font-normal text-muted">
@@ -625,7 +678,7 @@ export default function StudyQuizPage() {
               </p>
             </div>
             <div className="rounded-xl bg-background p-4">
-              <p className="text-xs text-muted">Thời gian hoàn thành</p>
+              <p className="text-xs text-muted">{t("study.durationLabel")}</p>
               <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
                 {formatDuration(player.submitResult.duration_seconds)}
               </p>
@@ -642,8 +695,8 @@ export default function StudyQuizPage() {
               >
                 <IconRefresh className="size-4" />
                 {player.isStarting
-                  ? "Đang tạo lượt ôn câu sai..."
-                  : `Ôn lại ${player.wrongQuestionIds.length} câu làm sai`}
+                  ? t("study.creatingRetrySession")
+                  : t("study.retryWrongBtn", { count: player.wrongQuestionIds.length })}
               </button>
             ) : null}
             <button
@@ -651,13 +704,13 @@ export default function StudyQuizPage() {
               onClick={() => player.setPhase("config")}
               className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
             >
-              Làm lại từ đầu
+              {t("study.retakeFromStart")}
             </button>
             <Link
               href="/history"
               className="inline-flex h-9 items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
             >
-              Xem lịch sử & Câu hay sai
+              {t("study.viewHistoryLink")}
             </Link>
           </div>
         </header>
@@ -673,12 +726,12 @@ export default function StudyQuizPage() {
 
         {/* Thanh tổng quan kết quả theo 4 màu trạng thái */}
         <section
-          aria-label="Tổng quan trạng thái câu hỏi"
+          aria-label={t("study.statusOverviewAria")}
           className="rounded-xl border border-border bg-surface p-4 space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-foreground">
-              Tổng quan từng câu ({player.questions.length} câu)
+              {t("study.statusOverviewHeading", { count: player.questions.length })}
             </h2>
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted">
               {(
@@ -713,7 +766,10 @@ export default function StudyQuizPage() {
                 <a
                   key={`nav-${q.id}`}
                   href={`#result-q-${idx + 1}`}
-                  title={`Câu ${idx + 1} — ${stStyle.label}`}
+                  title={t("study.navTileTitle", {
+                    index: idx + 1,
+                    label: stStyle.label,
+                  })}
                   className={`inline-flex size-8 items-center justify-center rounded-lg border text-xs font-medium tabular-nums transition-colors ${stStyle.navTileClass}`}
                 >
                   {idx + 1}
@@ -725,7 +781,7 @@ export default function StudyQuizPage() {
 
         <section aria-labelledby="review-answers-heading" className="space-y-4">
           <h2 id="review-answers-heading" className="text-lg font-semibold text-foreground">
-            Chi tiết từng câu hỏi
+            {t("study.reviewAnswersHeading")}
           </h2>
 
           <ol className="space-y-3">
@@ -763,7 +819,7 @@ export default function StudyQuizPage() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-semibold tabular-nums text-foreground">
-                      Câu {idx + 1}
+                      {t("study.questionNumber", { index: idx + 1 })}
                     </span>
                     <span
                       className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${statusStyle.badgeClass}`}
@@ -775,7 +831,7 @@ export default function StudyQuizPage() {
                   {q.question_type === "long_answer" && q.context_text?.trim() ? (
                     <div className="rounded-xl border border-primary/20 bg-primary-light/30 p-3.5 space-y-1">
                       <p className="text-xs font-semibold text-primary">
-                        Tình huống (Scenario)
+                        {t("study.scenarioHeading")}
                       </p>
                       <MathContent
                         content={q.context_text}
@@ -841,12 +897,12 @@ export default function StudyQuizPage() {
                             ) : (
                               <>
                                 <p className="text-foreground">
-                                  <span className="text-muted">Câu trả lời của bạn: </span>
-                                  <strong>{userSubAns || "(Chưa trả lời)"}</strong>
+                                  <span className="text-muted">{t("study.yourAnswerPrefix")}</span>
+                                  <strong>{userSubAns || t("study.notAnswered")}</strong>
                                 </p>
                                 {sq.answer ? (
                                   <div className="rounded-lg bg-emerald-50/70 p-2.5 text-emerald-900">
-                                    <span className="font-semibold">Đáp án mẫu: </span>
+                                    <span className="font-semibold">{t("study.sampleAnswerPrefix")}</span>
                                     <MathContent
                                       content={sq.answer}
                                       className="inline text-xs"
@@ -859,7 +915,7 @@ export default function StudyQuizPage() {
                                       subStyle?.feedbackBoxClass ?? ""
                                     }`}
                                   >
-                                    <span className="font-semibold">Nhận xét: </span>
+                                    <span className="font-semibold">{t("study.feedbackPrefix")}</span>
                                     {sr.ai_feedback}
                                   </div>
                                 ) : null}
@@ -868,7 +924,7 @@ export default function StudyQuizPage() {
 
                             {sq.translation ? (
                               <p className="text-muted">
-                                <span className="font-medium">Bản dịch: </span>
+                                <span className="font-medium">{t("study.translationPrefix")}</span>
                                 {sq.translation}
                               </p>
                             ) : null}
@@ -879,7 +935,7 @@ export default function StudyQuizPage() {
                         <div
                           className={`rounded-lg border px-3 py-2 text-xs ${statusStyle.feedbackBoxClass}`}
                         >
-                          <span className="font-semibold">Tổng kết câu: </span>
+                          <span className="font-semibold">{t("study.questionSummaryPrefix")}</span>
                           {graded.ai_feedback}
                         </div>
                       ) : null}
@@ -895,19 +951,19 @@ export default function StudyQuizPage() {
                     <div className="space-y-2">
                       <div className="grid gap-2 rounded-xl bg-background p-3 text-xs sm:grid-cols-2">
                         <p className="text-foreground">
-                          <span className="text-muted">Bạn chọn: </span>
+                          <span className="text-muted">{t("study.youSelectedPrefix")}</span>
                           <strong>
                             {graded?.selected_answers.length
                               ? graded.selected_answers.join(", ")
-                              : "(Chưa trả lời)"}
+                              : t("study.notAnswered")}
                           </strong>
                         </p>
                         <p className="text-foreground">
-                          <span className="text-muted">Đáp án đúng: </span>
+                          <span className="text-muted">{t("study.correctAnswerPrefix")}</span>
                           <strong className="text-emerald-700">
                             {graded?.correct_answers.length
                               ? graded.correct_answers.join(", ")
-                              : "(Chưa có đáp án)"}
+                              : t("study.noAnswerKey")}
                           </strong>
                         </p>
                       </div>
@@ -915,7 +971,7 @@ export default function StudyQuizPage() {
                         <div
                           className={`rounded-lg border px-3 py-2 text-xs ${statusStyle.feedbackBoxClass}`}
                         >
-                          <span className="font-semibold">Nhận xét chấm điểm: </span>
+                          <span className="font-semibold">{t("study.gradingFeedbackPrefix")}</span>
                           {graded.ai_feedback}
                         </div>
                       ) : null}
@@ -926,7 +982,7 @@ export default function StudyQuizPage() {
                     <div className="rounded-xl border border-primary/20 bg-primary-light/50 p-4 space-y-1.5">
                       <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
                         <IconSparkles className="size-3.5" />
-                        Giải thích AI
+                        {t("study.aiExplanationHeading")}
                       </p>
                       <MathContent content={explanation} className="text-sm text-foreground" />
                     </div>
@@ -939,8 +995,8 @@ export default function StudyQuizPage() {
                     >
                       <IconSparkles className="size-3.5 text-primary" />
                       {player.explainingQuestionId === q.id
-                        ? "AI đang tạo lời giải..."
-                        : "Giải thích bằng AI"}
+                        ? t("study.aiExplainingLong")
+                        : t("study.aiExplain")}
                     </button>
                   )}
                 </li>
@@ -980,6 +1036,22 @@ export default function StudyQuizPage() {
     currentQ,
     currentSelected,
   );
+  const isCurrentTextQuestion = Boolean(
+    currentQ && isTextBasedQuestionType(currentQ.question_type),
+  );
+  const isCurrentDirty = isQuestionAnswerDirty(
+    currentQ,
+    currentSelected,
+    player.savedAnswers,
+  );
+  const isCurrentSaved = isQuestionAnswerSaved(
+    currentQ,
+    currentSelected,
+    player.savedAnswers,
+  );
+  const currentDisplayOptions = currentQ
+    ? formatDisplayOptions(currentQ.options)
+    : [];
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
@@ -998,17 +1070,24 @@ export default function StudyQuizPage() {
                     : "bg-primary-light text-primary"
                 }`}
               >
-                {player.activeMode === "exam" ? "Thi thử" : "Luyện tập"}
+                {player.activeMode === "exam"
+                  ? t("study.examBadge")
+                  : t("study.practiceBadge")}
               </span>
               {activeFilterLabel ? (
                 <span className="inline-flex shrink-0 items-center rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] font-medium text-muted">
-                  Lọc: {activeFilterLabel}
+                  {t("study.filterBadge", { label: activeFilterLabel })}
                 </span>
               ) : null}
+              <PomodoroWidget quizId={quizId} />
             </div>
             <div className="flex items-center gap-3">
               <span className="shrink-0 text-xs font-medium tabular-nums text-muted">
-                Đã làm {player.answeredCount}/{player.questions.length} câu ({progressPct}%)
+                {t("study.progressLabel", {
+                  answered: player.answeredCount,
+                  total: player.questions.length,
+                  pct: progressPct,
+                })}
               </span>
               <div className="h-1.5 max-w-xs flex-1 overflow-hidden rounded-full bg-foreground/10">
                 <div
@@ -1042,7 +1121,7 @@ export default function StudyQuizPage() {
               onClick={player.openSubmitModal}
               className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-60 lg:hidden"
             >
-              {player.isSubmitting ? "Đang chấm điểm..." : "Nộp bài"}
+              {player.isSubmitting ? t("study.submitting") : t("study.submit")}
             </button>
           </div>
         </div>
@@ -1060,7 +1139,7 @@ export default function StudyQuizPage() {
             className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground"
           >
             <IconRefresh className="size-3.5" />
-            Thử nộp lại
+            {t("study.retrySubmit")}
           </button>
         </div>
       ) : null}
@@ -1084,10 +1163,13 @@ export default function StudyQuizPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex h-7 items-center rounded-lg bg-primary-light px-2.5 text-xs font-semibold tabular-nums text-primary">
-                      Câu {player.currentIndex + 1} / {player.questions.length}
+                      {t("study.questionProgress", {
+                        current: player.currentIndex + 1,
+                        total: player.questions.length,
+                      })}
                     </span>
                     <span className="inline-flex h-6 items-center rounded-md bg-background px-2 text-xs font-medium text-muted">
-                      {QUESTION_TYPE_LABELS[currentQ.question_type]}
+                      {t(`questionTypes.${currentQ.question_type}`)}
                     </span>
                   </div>
 
@@ -1110,7 +1192,7 @@ export default function StudyQuizPage() {
                     >
                       <IconFlag className="size-2.5" />
                     </span>
-                    {isFlagged ? "Đã đánh dấu xem lại" : "Đánh dấu xem lại"}
+                    {isFlagged ? t("study.flagged") : t("study.flagForReview")}
                   </button>
                 </div>
 
@@ -1118,7 +1200,7 @@ export default function StudyQuizPage() {
                 currentQ.context_text?.trim() ? (
                   <div className="rounded-xl border border-primary/25 bg-primary-light/40 p-4 space-y-1.5">
                     <p className="text-xs font-semibold uppercase tracking-wide text-primary">
-                      Tình huống (Scenario)
+                      {t("study.scenarioHeading")}
                     </p>
                     <MathContent
                       content={currentQ.context_text}
@@ -1135,7 +1217,7 @@ export default function StudyQuizPage() {
                 {currentQ.image_url ? (
                   <img
                     src={currentQ.image_url}
-                    alt={`Hình minh họa câu ${player.currentIndex + 1}`}
+                    alt={t("study.imageAlt", { index: player.currentIndex + 1 })}
                     className="max-h-72 rounded-xl border border-border object-contain"
                   />
                 ) : null}
@@ -1146,14 +1228,14 @@ export default function StudyQuizPage() {
                       htmlFor="short-answer-input"
                       className="block text-xs font-medium text-muted"
                     >
-                      Nhập câu trả lời ngắn của bạn
+                      {t("study.shortAnswerLabel")}
                     </label>
                     <textarea
                       id="short-answer-input"
                       rows={3}
                       value={currentSelected[0] ?? ""}
                       onChange={(e) => player.selectAnswer(currentQ, e.target.value)}
-                      placeholder="Nhập câu trả lời của bạn..."
+                      placeholder={t("study.shortAnswerPlaceholder")}
                       className="w-full rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-foreground outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                     />
                   </div>
@@ -1193,14 +1275,14 @@ export default function StudyQuizPage() {
                                 e.target.value,
                               )
                             }
-                            placeholder={`Nhập câu trả lời cho ý ${sq.label})...`}
+                            placeholder={t("study.subAnswerPlaceholder", { label: sq.label })}
                             className="w-full rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-foreground outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                           />
                           {isRevealed && (sq.answer || sq.translation) ? (
                             <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 space-y-1 text-xs">
                               {sq.answer ? (
                                 <div className="text-emerald-900">
-                                  <span className="font-semibold">Đáp án mẫu: </span>
+                                  <span className="font-semibold">{t("study.sampleAnswerPrefix")}</span>
                                   <MathContent
                                     content={sq.answer}
                                     className="inline text-xs"
@@ -1209,7 +1291,7 @@ export default function StudyQuizPage() {
                               ) : null}
                               {sq.translation ? (
                                 <p className="text-emerald-800/80">
-                                  <span className="font-medium">Bản dịch: </span>
+                                  <span className="font-medium">{t("study.translationPrefix")}</span>
                                   {sq.translation}
                                 </p>
                               ) : null}
@@ -1225,20 +1307,20 @@ export default function StudyQuizPage() {
                       htmlFor="long-answer-input"
                       className="block text-xs font-medium text-muted"
                     >
-                      Nhập câu trả lời tự luận của bạn
+                      {t("study.longAnswerLabel")}
                     </label>
                     <textarea
                       id="long-answer-input"
                       rows={6}
                       value={currentSelected[0] ?? ""}
                       onChange={(e) => player.selectAnswer(currentQ, e.target.value)}
-                      placeholder="Trình bày câu trả lời chi tiết..."
+                      placeholder={t("study.longAnswerPlaceholder")}
                       className="w-full rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-foreground outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
                     />
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {currentQ.options.map((opt) => {
+                    {currentDisplayOptions.map((opt) => {
                       const checked = currentSelected.includes(opt.id);
                       return (
                         <label
@@ -1261,7 +1343,7 @@ export default function StudyQuizPage() {
                             className="mt-1 size-4 accent-primary"
                           />
                           <span className="font-semibold text-foreground">
-                            {opt.label}.
+                            {opt.display_label}.
                           </span>
                           <MathContent
                             content={opt.content}
@@ -1275,78 +1357,143 @@ export default function StudyQuizPage() {
 
                 {player.activeMode === "practice" && isRevealed ? (
                   <div className="rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">
-                    <strong>Đáp án đúng:</strong>{" "}
+                    <strong>{t("study.correctAnswerPrefix")}</strong>
                     {currentQ.correct_answers?.length
-                      ? currentQ.correct_answers.join(", ")
+                      ? currentQ.correct_answers
+                          .map((ans) => {
+                            const matchedOpt = currentDisplayOptions.find(
+                              (opt) => opt.id === ans,
+                            );
+                            return matchedOpt
+                              ? `${matchedOpt.display_label}. ${matchedOpt.content}`
+                              : ans;
+                          })
+                          .join(", ")
                       : (currentQ.sub_questions?.length ?? 0) > 0
-                        ? "Xem đáp án mẫu hiển thị ở từng ý phía trên."
-                        : "(Chưa có đáp án)"}
+                        ? t("study.seeSampleAnswersAbove")
+                        : t("study.noAnswerKey")}
                   </div>
                 ) : null}
 
                 {player.activeMode === "practice" &&
                 player.explanations[currentQ.id] ? (
                   <div className="rounded-xl border border-primary/20 bg-primary-light/50 p-4 space-y-1.5">
-                    <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
-                      <IconSparkles className="size-3.5" />
-                      Giải thích AI
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                        <IconSparkles className="size-3.5" />
+                        {t("study.aiExplanationHeading")}
+                      </p>
+                      {player.cachedExplanations[currentQ.id] ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                          {t("study.cachedBadge")}
+                        </span>
+                      ) : null}
+                    </div>
                     <MathContent
                       content={player.explanations[currentQ.id]!}
                       className="text-sm text-foreground"
                     />
                   </div>
                 ) : null}
+
+                <div className="flex flex-wrap items-start gap-2 pt-1">
+                  <QuestionAnnotationControls
+                    questionId={currentQ.id}
+                    isBookmarked={Boolean(
+                      annotations.annotationsMap[currentQ.id]?.is_bookmarked,
+                    )}
+                    note={annotations.annotationsMap[currentQ.id]?.note}
+                    isSaving={annotations.isSaving}
+                    onToggleBookmark={annotations.toggleBookmark}
+                    onSaveNote={annotations.saveNote}
+                  />
+                  {player.activeMode === "practice" && isRevealed ? (
+                    <CommunityMnemonicsBox questionId={currentQ.id} />
+                  ) : null}
+                </div>
               </div>
 
-              {/* Chân card khoảng cách tự nhiên */}
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-5">
+              {/* Chân card: nút Câu trước (phụ rõ nét), Lưu câu trả lời / Practice actions, Câu tiếp theo (nổi bật chính) */}
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
                 <button
                   type="button"
                   disabled={player.currentIndex === 0}
                   onClick={player.prevQuestion}
-                  className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  Câu trước
+                  <span aria-hidden="true">←</span>
+                  {t("study.prevQuestion")}
                 </button>
 
-                {player.activeMode === "practice" ? (
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isCurrentTextQuestion ? (
                     <button
                       type="button"
                       disabled={!canCheckCurrentAnswer}
-                      title={
-                        !canCheckCurrentAnswer
-                          ? "Nhập câu trả lời trước khi kiểm tra đáp án"
-                          : "Kiểm tra đáp án (Ctrl + Enter)"
-                      }
-                      onClick={() => player.revealPracticeAnswer(currentQ.id)}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover disabled:cursor-not-allowed disabled:opacity-45"
+                      onClick={() => player.saveTextAnswer(currentQ.id)}
+                      className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                        isCurrentDirty
+                          ? "border-amber-500 bg-amber-500 text-white shadow-sm hover:bg-amber-600"
+                          : isCurrentSaved
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            : "border-slate-300 bg-surface text-slate-700 hover:bg-slate-100"
+                      }`}
                     >
-                      <IconCheckCircle className="size-3.5 text-emerald-600" />
-                      Kiểm tra đáp án
+                      {isCurrentDirty ? (
+                        <>
+                          <span className="size-2 rounded-full bg-white" />
+                          {t("study.saveAnswerUnsaved")}
+                        </>
+                      ) : isCurrentSaved ? (
+                        <>
+                          <IconCheckCircle className="size-3.5 text-emerald-600" />
+                          {t("study.answerSaved")}
+                        </>
+                      ) : (
+                        t("study.saveAnswer")
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      disabled={player.explainingQuestionId === currentQ.id}
-                      onClick={() => void player.requestExplanation(currentQ.id)}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover disabled:opacity-60"
-                    >
-                      <IconSparkles className="size-3.5 text-primary" />
-                      {player.explainingQuestionId === currentQ.id
-                        ? "AI đang tạo..."
-                        : "Giải thích AI"}
-                    </button>
-                  </div>
-                ) : null}
+                  ) : null}
+
+                  {player.activeMode === "practice" ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!canCheckCurrentAnswer}
+                        title={
+                          !canCheckCurrentAnswer
+                            ? t("study.checkAnswerDisabledTitle")
+                            : t("study.checkAnswerTitle")
+                        }
+                        onClick={() => player.revealPracticeAnswer(currentQ.id)}
+                        className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <IconCheckCircle className="size-3.5 text-emerald-600" />
+                        {t("study.checkAnswer")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={player.explainingQuestionId === currentQ.id}
+                        onClick={() => void player.requestExplanation(currentQ.id)}
+                        className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-button-hover disabled:opacity-60"
+                      >
+                        <IconSparkles className="size-3.5 text-primary" />
+                        {player.explainingQuestionId === currentQ.id
+                          ? t("study.aiExplainingShort")
+                          : t("study.aiExplanationHeading")}
+                      </button>
+                    </>
+                  ) : null}
+                </div>
 
                 <button
                   type="button"
                   disabled={isLastQuestion}
                   onClick={player.nextQuestion}
-                  className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  Câu tiếp theo
+                  {t("study.nextQuestion")}
+                  <span aria-hidden="true">→</span>
                 </button>
               </div>
             </article>
@@ -1355,30 +1502,57 @@ export default function StudyQuizPage() {
           {/* Dải gợi ý phím tắt & trạng thái tự lưu dưới Card câu hỏi */}
           {currentQ ? (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/70 px-4 py-2.5 text-xs text-muted">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span className="inline-flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                <span className="inline-flex items-center gap-1">
                   <kbd className="rounded border border-border-strong bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                     ← / →
                   </kbd>
-                  Chuyển câu
+                  <span>{t("study.shortcutOr")}</span>
+                  <kbd className="rounded border border-border-strong bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    Alt + ←/→
+                  </kbd>
+                  <span>{t("study.shortcutSwitch")}</span>
                 </span>
-                {player.activeMode === "practice" ? (
-                  <span className="inline-flex items-center gap-1.5">
+                {!isCurrentTextQuestion ? (
+                  <span className="inline-flex items-center gap-1">
                     <kbd className="rounded border border-border-strong bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                      Ctrl + Enter
+                      1–4 / A–D
                     </kbd>
-                    Kiểm tra đáp án
+                    <span>{t("study.shortcutSelectOption")}</span>
                   </span>
-                ) : null}
+                ) : (
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="rounded border border-border-strong bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                      Esc
+                    </kbd>
+                    <span>{t("study.shortcutExitInput")}</span>
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1">
+                  <kbd className="rounded border border-border-strong bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    Ctrl + Enter
+                  </kbd>
+                  <span>
+                    {player.activeMode === "practice"
+                      ? t("study.shortcutSaveAndCheck")
+                      : t("study.saveAnswer")}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <kbd className="rounded border border-border-strong bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    F
+                  </kbd>
+                  <span>{t("study.shortcutFlag")}</span>
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {player.flaggedIds.length > 0 ? (
                   <span className="inline-flex items-center gap-1 font-medium text-violet-700">
                     <IconFlag className="size-3" />
-                    {player.flaggedIds.length} câu xem lại
+                    {t("study.flaggedCount", { count: player.flaggedIds.length })}
                   </span>
                 ) : null}
-                <span>Tự động lưu tiến độ</span>
+                <span>{t("study.autoSavedProgress")}</span>
               </div>
             </div>
           ) : null}
@@ -1389,25 +1563,40 @@ export default function StudyQuizPage() {
           <div className="rounded-xl border border-border bg-surface p-4 space-y-4 lg:sticky lg:top-20">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-foreground">
-                Danh sách câu hỏi
+                {t("study.questionListTitle")}
               </h2>
               <span className="text-xs tabular-nums text-muted">
-                {player.answeredCount}/{player.questions.length} hoàn thành
+                {t("study.completedProgress", {
+                  answered: player.answeredCount,
+                  total: player.questions.length,
+                })}
               </span>
             </div>
 
             <div className="max-h-[calc(100vh-20rem)] overflow-y-auto pr-1">
               <nav
-                aria-label="Điều hướng câu hỏi"
+                aria-label={t("study.questionNavAria")}
                 className="grid grid-cols-6 gap-1.5"
               >
                 {player.questions.map((q, idx) => {
                   const completion = getQuestionCompletionState(
                     q,
                     player.answers[q.id],
+                    player.savedAnswers,
                   );
                   const flagged = player.flaggedIds.includes(q.id);
                   const isCurrent = idx === player.currentIndex;
+
+                  const baseStatusStyle =
+                    completion.status === "complete"
+                      ? "border-emerald-500 bg-emerald-50 text-emerald-700 font-semibold hover:bg-emerald-100"
+                      : completion.status === "partial"
+                        ? "border-amber-400 bg-amber-50 text-amber-700 font-semibold hover:bg-amber-100"
+                        : "border-slate-200 bg-white text-slate-600 font-medium hover:bg-slate-50";
+
+                  const currentRing = isCurrent
+                    ? "ring-2 ring-blue-600 ring-offset-2"
+                    : "";
 
                   return (
                     <button
@@ -1417,25 +1606,22 @@ export default function StudyQuizPage() {
                       aria-current={isCurrent ? "step" : undefined}
                       title={
                         completion.status === "partial"
-                          ? `Câu ${idx + 1} — Đang làm dở (thiếu ý ${completion.missingSubLabels.join(", ")})`
+                          ? completion.missingSubLabels.length > 0
+                            ? t("study.navPartialMissingSubs", {
+                                index: idx + 1,
+                                labels: completion.missingSubLabels.join(", "),
+                              })
+                            : t("study.navPartialUnsaved", { index: idx + 1 })
                           : completion.status === "complete"
-                            ? `Câu ${idx + 1} — Đã trả lời đủ`
-                            : `Câu ${idx + 1} — Chưa trả lời`
+                            ? t("study.navComplete", { index: idx + 1 })
+                            : t("study.navUnanswered", { index: idx + 1 })
                       }
-                      className={`relative flex h-9 cursor-pointer items-center justify-center rounded-lg border text-xs font-medium tabular-nums transition-colors ${
-                        isCurrent
-                          ? "border-primary bg-primary text-primary-foreground ring-2 ring-primary/25"
-                          : completion.status === "complete"
-                            ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                            : completion.status === "partial"
-                              ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                              : "border-border-strong bg-surface text-foreground hover:bg-button-hover"
-                      }`}
+                      className={`relative flex h-9 cursor-pointer items-center justify-center rounded-lg border text-xs tabular-nums transition-colors ${baseStatusStyle} ${currentRing}`}
                     >
                       {idx + 1}
                       {flagged ? (
                         <span
-                          aria-label="Đã đánh dấu xem lại"
+                          aria-label={t("study.flagged")}
                           className="absolute -right-1 -top-1 inline-flex size-3.5 items-center justify-center rounded-full bg-violet-600 text-white ring-2 ring-surface"
                         >
                           <IconFlag className="size-2" />
@@ -1450,26 +1636,26 @@ export default function StudyQuizPage() {
             {/* Chú thích trạng thái */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border pt-3 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-xs border border-primary bg-primary" />
-                Đang xem
+                <span className="size-2.5 rounded-xs border border-slate-300 bg-white ring-2 ring-blue-600" />
+                {t("study.legendViewing")}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-xs border border-emerald-300 bg-emerald-50" />
-                Đã làm đủ
+                <span className="size-2.5 rounded-xs border border-emerald-500 bg-emerald-50" />
+                {t("study.legendComplete")}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-xs border border-amber-300 bg-amber-50" />
-                Đang làm dở
+                <span className="size-2.5 rounded-xs border border-amber-400 bg-amber-50" />
+                {t("study.legendPartial")}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-xs border border-border-strong bg-surface" />
-                Chưa làm
+                <span className="size-2.5 rounded-xs border border-slate-200 bg-white" />
+                {t("study.legendUnanswered")}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-flex size-3 items-center justify-center rounded-full bg-violet-600 text-white">
                   <IconFlag className="size-2" />
                 </span>
-                Đánh dấu xem lại
+                {t("study.flagForReview")}
               </span>
             </div>
 
@@ -1479,13 +1665,13 @@ export default function StudyQuizPage() {
                 <p className="text-base font-semibold tabular-nums text-emerald-700">
                   {player.answeredCount}
                 </p>
-                <p className="text-[11px] text-muted">Đã hoàn thành</p>
+                <p className="text-[11px] text-muted">{t("study.statCompleted")}</p>
               </div>
               <div className="rounded-lg bg-background p-2">
                 <p className="text-base font-semibold tabular-nums text-amber-700">
                   {unansweredCount}
                 </p>
-                <p className="text-[11px] text-muted">Chưa hoàn thành</p>
+                <p className="text-[11px] text-muted">{t("study.statIncomplete")}</p>
               </div>
             </div>
 
@@ -1495,7 +1681,7 @@ export default function StudyQuizPage() {
               onClick={player.openSubmitModal}
               className="h-10 w-full cursor-pointer rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-60"
             >
-              {player.isSubmitting ? "Đang chấm điểm..." : "Nộp bài"}
+              {player.isSubmitting ? t("study.submitting") : t("study.submit")}
             </button>
           </div>
         </aside>
@@ -1525,25 +1711,29 @@ export default function StudyQuizPage() {
                       id="submit-modal-title"
                       className="text-base font-semibold text-foreground"
                     >
-                      Vẫn còn câu chưa hoàn thành
+                      {t("study.submitModalIncompleteTitle")}
                     </h2>
                     <p className="text-sm text-muted">
-                      Bạn còn{" "}
+                      {t("study.submitModalIncompletePrefix")}{" "}
                       <strong className="text-foreground">
-                        {unansweredCount} câu
+                        {t("study.submitModalIncompleteCount", { count: unansweredCount })}
                       </strong>{" "}
-                      chưa trả lời (hoặc chưa điền đủ các ý).
+                      {t("study.submitModalIncompleteSuffix")}
+                      {player.unsavedQuestionIndices.length > 0
+                        ? ` ${t("study.submitModalUnsavedAutoCollect")}`
+                        : ""}
                     </p>
                   </div>
                 </div>
 
                 <div className="max-h-40 overflow-y-auto rounded-xl border border-border bg-background/60 p-3">
                   <p className="mb-2 text-[11px] font-medium text-muted">
-                    Bấm vào số câu để quay lại làm bổ sung:
+                    {t("study.submitModalJumpHint")}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {player.unansweredQuestionIndices.map((qIdx) => {
                       const missingSubs = player.incompleteSubQuestions[qIdx];
+                      const isUnsaved = player.unsavedQuestionIndices.includes(qIdx);
                       return (
                         <button
                           key={`missing-${qIdx}`}
@@ -1551,10 +1741,12 @@ export default function StudyQuizPage() {
                           onClick={() => player.jumpToQuestionFromModal(qIdx)}
                           className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium tabular-nums text-amber-800 transition-colors hover:bg-amber-100"
                         >
-                          Câu {qIdx + 1}
+                          {t("study.questionNumber", { index: qIdx + 1 })}
                           {missingSubs && missingSubs.length > 0
-                            ? ` (thiếu ý ${missingSubs.join(", ")})`
-                            : ""}
+                            ? ` ${t("study.missingSubsTag", { labels: missingSubs.join(", ") })}`
+                            : isUnsaved
+                              ? ` ${t("study.unsavedTag")}`
+                              : ""}
                         </button>
                       );
                     })}
@@ -1568,7 +1760,7 @@ export default function StudyQuizPage() {
                     onClick={player.closeSubmitModal}
                     className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
                   >
-                    Quay lại kiểm tra
+                    {t("study.backToReviewBtn")}
                   </button>
                   <button
                     type="button"
@@ -1576,7 +1768,7 @@ export default function StudyQuizPage() {
                     onClick={player.confirmSubmit}
                     className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover disabled:opacity-60"
                   >
-                    Vẫn nộp bài
+                    {t("study.submitAnywayBtn")}
                   </button>
                 </div>
               </>
@@ -1591,14 +1783,17 @@ export default function StudyQuizPage() {
                       id="submit-modal-title"
                       className="text-base font-semibold text-foreground"
                     >
-                      Xác nhận nộp bài
+                      {t("study.submitModalConfirmTitle")}
                     </h2>
                     <p className="text-sm text-muted">
-                      Bạn đã trả lời đầy đủ{" "}
+                      {t("study.submitModalConfirmPrefix")}{" "}
                       <strong className="text-foreground">
-                        {player.questions.length}/{player.questions.length} câu
+                        {t("study.submitModalConfirmCount", {
+                          answered: player.questions.length,
+                          total: player.questions.length,
+                        })}
                       </strong>
-                      . Bạn có chắc muốn nộp bài ngay không?
+                      {t("study.submitModalConfirmSuffix")}
                     </p>
                   </div>
                 </div>
@@ -1610,7 +1805,7 @@ export default function StudyQuizPage() {
                     onClick={player.closeSubmitModal}
                     className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
                   >
-                    Quay lại kiểm tra
+                    {t("study.backToReviewBtn")}
                   </button>
                   <button
                     type="button"
@@ -1618,7 +1813,7 @@ export default function StudyQuizPage() {
                     onClick={player.confirmSubmit}
                     className="inline-flex h-9 cursor-pointer items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-60"
                   >
-                    Xác nhận nộp bài
+                    {t("study.confirmSubmitBtn")}
                   </button>
                 </div>
               </>

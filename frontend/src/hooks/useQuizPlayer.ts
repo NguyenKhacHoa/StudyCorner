@@ -71,7 +71,11 @@ export interface QuizOverview {
 
 export function useQuizPlayer(
   quizId: string,
-  options?: { initialMode?: QuizMode; initialQuestionIds?: string[] },
+  options?: {
+    initialMode?: QuizMode;
+    initialQuestionIds?: string[];
+    initialBookmarkedOnly?: boolean;
+  },
 ) {
   const supabase = useMemo(() => createClient(), []);
 
@@ -86,6 +90,9 @@ export function useQuizPlayer(
   const [selectedQuestionTypes, setSelectedQuestionTypes] = useState<
     QuestionType[]
   >([]);
+  const [bookmarkedOnly, setBookmarkedOnly] = useState<boolean>(
+    Boolean(options?.initialBookmarkedOnly),
+  );
 
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [quizTitle, setQuizTitle] = useState<string>("");
@@ -102,6 +109,7 @@ export function useQuizPlayer(
   const [startedAt, setStartedAt] = useState<string | null>(null);
   const [questions, setQuestions] = useState<PlayableQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  const [savedAnswers, setSavedAnswers] = useState<Record<string, string[]>>({});
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
   const [revealedIds, setRevealedIds] = useState<string[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
@@ -110,6 +118,9 @@ export function useQuizPlayer(
     null,
   );
   const [explanations, setExplanations] = useState<Record<string, string>>({});
+  const [cachedExplanations, setCachedExplanations] = useState<
+    Record<string, boolean>
+  >({});
   const [explainingQuestionId, setExplainingQuestionId] = useState<string | null>(
     null,
   );
@@ -309,6 +320,7 @@ export function useQuizPlayer(
       started_at: startedAt,
       questions,
       answers,
+      saved_answers: savedAnswers,
       flagged_ids: flaggedIds,
       current_index: currentIndex,
       saved_at: new Date().toISOString(),
@@ -326,6 +338,7 @@ export function useQuizPlayer(
     startedAt,
     questions,
     answers,
+    savedAnswers,
     flaggedIds,
     currentIndex,
   ]);
@@ -370,6 +383,7 @@ export function useQuizPlayer(
             time_limit_seconds: timeSeconds,
             question_ids: isSpecificSubset ? targetQuestionIds : null,
             question_types: isSpecificSubset ? null : selectedQuestionTypes,
+            bookmarked_only: isSpecificSubset ? false : bookmarkedOnly,
             shuffle_questions: config.shuffleQuestions,
             shuffle_options: hasOptionBasedQuestions && config.shuffleOptions,
             question_limit: effectiveLimit,
@@ -393,10 +407,12 @@ export function useQuizPlayer(
 
       const preparedQuestions = parsed.data.questions;
 
-      const cachedExplanations: Record<string, string> = {};
+      const cachedExplanationsInit: Record<string, string> = {};
+      const cachedFlagsInit: Record<string, boolean> = {};
       for (const q of preparedQuestions) {
         if (q.explanation) {
-          cachedExplanations[q.id] = q.explanation;
+          cachedExplanationsInit[q.id] = q.explanation;
+          cachedFlagsInit[q.id] = true;
         }
       }
 
@@ -420,11 +436,13 @@ export function useQuizPlayer(
       setStartedAt(parsed.data.started_at);
       setQuestions(preparedQuestions);
       setAnswers({});
+      setSavedAnswers({});
       setFlaggedIds([]);
       setRevealedIds([]);
       setCurrentIndex(0);
       setSubmitResult(null);
-      setExplanations(cachedExplanations);
+      setExplanations(cachedExplanationsInit);
+      setCachedExplanations(cachedFlagsInit);
       setExplainError(null);
       setSavedDraft(null);
       setPhase("playing");
@@ -455,6 +473,7 @@ export function useQuizPlayer(
     setStartedAt(savedDraft.started_at);
     setQuestions(savedDraft.questions);
     setAnswers(savedDraft.answers);
+    setSavedAnswers(savedDraft.saved_answers ?? savedDraft.answers);
     setFlaggedIds(savedDraft.flagged_ids);
     setCurrentIndex(
       Math.min(savedDraft.current_index, Math.max(0, savedDraft.questions.length - 1)),
@@ -590,6 +609,10 @@ export function useQuizPlayer(
         ...prev,
         [questionId]: parsed.data.explanation,
       }));
+      setCachedExplanations((prev) => ({
+        ...prev,
+        [questionId]: parsed.data.cached,
+      }));
       return parsed.data;
     } catch (err) {
       const msg =
@@ -645,10 +668,24 @@ export function useQuizPlayer(
     );
   }
 
+  const saveTextAnswer = useCallback(
+    (questionId: string) => {
+      setSavedAnswers((prev) => ({
+        ...prev,
+        [questionId]: [...(answers[questionId] ?? [])],
+      }));
+    },
+    [answers],
+  );
+
   function revealPracticeAnswer(questionId: string) {
     if (activeMode !== "practice") {
       return;
     }
+    setSavedAnswers((prev) => ({
+      ...prev,
+      [questionId]: [...(answers[questionId] ?? [])],
+    }));
     setRevealedIds((prev) =>
       prev.includes(questionId) ? prev : [...prev, questionId],
     );
@@ -674,8 +711,8 @@ export function useQuizPlayer(
     [submitResult],
   );
   const completionSummary = useMemo(
-    () => computeIncompleteQuestions(questions, answers),
-    [questions, answers],
+    () => computeIncompleteQuestions(questions, answers, savedAnswers),
+    [questions, answers, savedAnswers],
   );
   const answeredCount = completionSummary.completeCount;
 
@@ -700,6 +737,8 @@ export function useQuizPlayer(
     selectedQuestionTypes,
     toggleQuestionType,
     selectAllQuestionTypes,
+    bookmarkedOnly,
+    setBookmarkedOnly,
     availableQuestionCount,
     hasOptionBasedQuestions,
     canStart:
@@ -726,11 +765,13 @@ export function useQuizPlayer(
     currentIndex,
     currentQuestion,
     answers,
+    savedAnswers,
     flaggedIds,
     revealedIds,
     answeredCount,
     partialCount: completionSummary.partialCount,
     unansweredQuestionIndices: completionSummary.unansweredQuestionIndices,
+    unsavedQuestionIndices: completionSummary.unsavedQuestionIndices,
     incompleteSubQuestions: completionSummary.incompleteSubQuestions,
 
     isSubmitModalOpen,
@@ -747,6 +788,7 @@ export function useQuizPlayer(
 
     selectAnswer,
     selectSubQuestionAnswer,
+    saveTextAnswer,
     toggleFlag,
     revealPracticeAnswer,
 
@@ -762,6 +804,7 @@ export function useQuizPlayer(
     retryWrongAnswers,
 
     explanations,
+    cachedExplanations,
     explainingQuestionId,
     explainError,
     requestExplanation,

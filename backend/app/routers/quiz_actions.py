@@ -22,6 +22,11 @@ from app.schemas.quiz import (
     SubQuestionForExamSchema,
     SubQuestionSchema,
 )
+from app.routers.quiz_sharing_and_tools import (
+    QuizVisibility,
+    generate_share_code,
+    has_quiz_read_access,
+)
 from app.services.gemini_client import GeminiClient, GeminiClientError
 from app.services.grading_service import GradedAnswerResult, grade_attempt
 
@@ -37,6 +42,7 @@ class StartQuizRequest(BaseModel):
     time_limit_seconds: int | None = Field(default=None, gt=0)
     question_ids: list[UUID] | None = None
     question_types: list[QuestionType] | None = None
+    bookmarked_only: bool = False
     shuffle_questions: bool = False
     shuffle_options: bool = False
     question_limit: int | None = Field(default=None, gt=0)
@@ -110,10 +116,19 @@ class ExplainQuestionResponse(BaseModel):
     cached: bool
 
 
+class CheatSheetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quiz_id: UUID
+    cheat_sheet_md: str
+    generated_at: datetime
+
+
 class UpdateQuizVisibilityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    is_public: bool
+    visibility: QuizVisibility | None = None
+    is_public: bool | None = None
 
 
 class UpdateQuizVisibilityResponse(BaseModel):
@@ -121,6 +136,8 @@ class UpdateQuizVisibilityResponse(BaseModel):
 
     id: UUID
     is_public: bool
+    visibility: QuizVisibility = "private"
+    share_code: str | None = None
     published_at: str | None = None
     author_name: str | None = None
 
@@ -236,7 +253,7 @@ def start_quiz_attempt(
     """
     quiz_resp = (
         supabase.table("quizzes")
-        .select("id, owner_id, title, is_public, default_time_limit")
+        .select("id, owner_id, title, is_public, visibility, default_time_limit")
         .eq("id", str(quiz_id))
         .maybe_single()
         .execute()
@@ -245,7 +262,7 @@ def start_quiz_attempt(
     if not quiz:
         raise _api_error(404, "NOT_FOUND", "Không tìm thấy bộ đề.")
 
-    if str(quiz["owner_id"]) != str(current_user.user_id) and not quiz.get("is_public"):
+    if not has_quiz_read_access(supabase, quiz, current_user.user_id):
         raise _api_error(403, "FORBIDDEN", "Bạn không có quyền truy cập bộ đề này.")
 
     q_resp = (
@@ -263,6 +280,24 @@ def start_quiz_attempt(
     if payload.question_ids:
         allowed_ids = {str(qid) for qid in payload.question_ids}
         question_rows = [q for q in question_rows if str(q["id"]) in allowed_ids]
+
+    if payload.bookmarked_only:
+        bm_resp = (
+            supabase.table("user_question_annotations")
+            .select("question_id")
+            .eq("user_id", str(current_user.user_id))
+            .eq("quiz_id", str(quiz_id))
+            .eq("is_bookmarked", True)
+            .execute()
+        )
+        bm_ids = {str(r["question_id"]) for r in (getattr(bm_resp, "data", None) or [])}
+        question_rows = [q for q in question_rows if str(q["id"]) in bm_ids]
+        if not question_rows:
+            raise _api_error(
+                400,
+                "NO_BOOKMARKED_QUESTIONS",
+                "Bạn chưa đánh dấu câu tủ nào trong bộ đề này.",
+            )
 
     if payload.question_types is not None:
         if len(payload.question_types) == 0:
@@ -548,24 +583,23 @@ def delete_quiz_attempt(
 @router.post("/questions/{question_id}/explain", response_model=ExplainQuestionResponse)
 def explain_question(
     question_id: UUID,
+    force_refresh: bool = Query(default=False),
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Any = Depends(get_supabase_admin_client),
     gemini: GeminiClient = Depends(_get_gemini_client),
 ) -> ExplainQuestionResponse:
     """
     On-demand AI Explanation với cơ chế DB cache bắt buộc:
-    - Nếu `questions.explanation` đã có -> trả về ngay (`cached=True`), KHÔNG gọi Gemini.
-    - Nếu chưa có -> gọi `gemini_client.generate_explanation()`, lưu DB, trả về (`cached=False`).
+    - Kiểm tra `questions.ai_explanation` (hoặc `explanation`) trước: nếu đã có và `force_refresh != true`
+      -> trả thẳng từ DB (`cached=True`), KHÔNG gọi Gemini và KHÔNG trừ rate limit AI.
+    - Nếu chưa có -> kiểm tra rate limit, gọi `gemini_client.generate_explanation()`,
+      lưu vào `ai_explanation` + `ai_explanation_updated_at` + `explanation`, trả về (`cached=False`).
     """
-    rate_limiter.check(
-        scope="ai_explain",
-        key=str(current_user.user_id),
-        max_requests=15,
-        window_seconds=60.0,
-    )
     q_resp = (
         supabase.table("questions")
-        .select("id, quiz_id, question_type, stem, options, correct_answers, explanation")
+        .select(
+            "id, quiz_id, question_type, stem, options, correct_answers, explanation, ai_explanation"
+        )
         .eq("id", str(question_id))
         .maybe_single()
         .execute()
@@ -607,13 +641,21 @@ def explain_question(
             "Không thể xem giải thích bằng AI khi đang làm bài ở chế độ Exam Mode chưa nộp.",
         )
 
-    cached_explanation = question.get("explanation")
-    if isinstance(cached_explanation, str) and cached_explanation.strip():
+    cached_ai = question.get("ai_explanation") or question.get("explanation")
+    if not force_refresh and isinstance(cached_ai, str) and cached_ai.strip():
         return ExplainQuestionResponse(
             question_id=question_id,
-            explanation=cached_explanation.strip(),
+            explanation=cached_ai.strip(),
             cached=True,
         )
+
+    # Chỉ trừ rate limit AI khi thực sự cần gọi Gemini (cache miss / force_refresh)
+    rate_limiter.check(
+        scope="ai_explain",
+        key=str(current_user.user_id),
+        max_requests=15,
+        window_seconds=60.0,
+    )
 
     try:
         explanation_text, _, _, _ = gemini.generate_explanation(
@@ -626,14 +668,87 @@ def explain_question(
     except GeminiClientError as exc:
         raise _api_error(502, exc.code, str(exc)) from exc
 
-    supabase.table("questions").update({"explanation": explanation_text}).eq(
-        "id", str(question_id)
-    ).execute()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    supabase.table("questions").update(
+        {
+            "ai_explanation": explanation_text,
+            "ai_explanation_updated_at": now_iso,
+            "explanation": explanation_text,
+        }
+    ).eq("id", str(question_id)).execute()
 
     return ExplainQuestionResponse(
         question_id=question_id,
         explanation=explanation_text,
         cached=False,
+    )
+
+
+@router.post("/quizzes/{quiz_id}/cheat-sheet", response_model=CheatSheetResponse)
+def generate_quiz_cheat_sheet(
+    quiz_id: UUID,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Any = Depends(get_supabase_admin_client),
+    gemini: GeminiClient = Depends(_get_gemini_client),
+) -> CheatSheetResponse:
+    """Chủ sở hữu tạo hoặc tạo lại bảng tóm tắt ý chính (Cheat Sheet Markdown + KaTeX) cho bộ đề."""
+    quiz_resp = (
+        supabase.table("quizzes")
+        .select("id, owner_id, title")
+        .eq("id", str(quiz_id))
+        .maybe_single()
+        .execute()
+    )
+    quiz = getattr(quiz_resp, "data", None)
+    if not quiz:
+        raise _api_error(404, "NOT_FOUND", "Không tìm thấy bộ đề.")
+    if str(quiz["owner_id"]) != str(current_user.user_id):
+        raise _api_error(403, "FORBIDDEN", "Chỉ chủ sở hữu mới được tạo Cheat Sheet cho bộ đề này.")
+
+    rate_limiter.check(
+        scope="ai_cheatsheet",
+        key=str(current_user.user_id),
+        max_requests=5,
+        window_seconds=60.0,
+    )
+
+    q_resp = (
+        supabase.table("questions")
+        .select("order_index, stem, correct_answers, explanation, ai_explanation")
+        .eq("quiz_id", str(quiz_id))
+        .order("order_index", desc=False)
+        .execute()
+    )
+    questions = list(getattr(q_resp, "data", None) or [])
+    if not questions:
+        raise _api_error(400, "EMPTY_QUIZ", "Bộ đề chưa có câu hỏi để tạo tóm tắt.")
+
+    lines: list[str] = []
+    for q in questions[:60]:
+        ans = ", ".join(str(a) for a in (q.get("correct_answers") or []))
+        exp = str(q.get("ai_explanation") or q.get("explanation") or "").strip()
+        line = f"- Câu {q.get('order_index')}: {q.get('stem')} | Đáp án: {ans}"
+        if exp:
+            line += f" | Giải thích: {exp[:200]}"
+        lines.append(line)
+
+    try:
+        cheat_sheet_md, _, _, _ = gemini.generate_cheat_sheet(
+            title=str(quiz["title"]),
+            content_text="\n".join(lines),
+            quiz_id=str(quiz_id),
+        )
+    except GeminiClientError as exc:
+        raise _api_error(502, exc.code, str(exc)) from exc
+
+    supabase.table("quizzes").update({"cheat_sheet_md": cheat_sheet_md}).eq(
+        "id", str(quiz_id)
+    ).execute()
+
+    return CheatSheetResponse(
+        quiz_id=quiz_id,
+        cheat_sheet_md=cheat_sheet_md,
+        generated_at=datetime.now(timezone.utc),
     )
 
 
@@ -730,7 +845,7 @@ def update_quiz_visibility(
     """Bật/tắt chế độ công khai cho bộ đề (chủ sở hữu, hoặc Admin khi gỡ công khai)."""
     quiz_resp = (
         supabase.table("quizzes")
-        .select("id, owner_id, is_public, published_at, author_name")
+        .select("id, owner_id, is_public, visibility, share_code, published_at, author_name")
         .eq("id", str(quiz_id))
         .maybe_single()
         .execute()
@@ -739,10 +854,17 @@ def update_quiz_visibility(
     if not quiz:
         raise _api_error(404, "NOT_FOUND", "Không tìm thấy bộ đề.")
 
+    target_visibility: QuizVisibility = (
+        payload.visibility
+        if payload.visibility is not None
+        else ("public" if payload.is_public else "private")
+    )
+    target_is_public = target_visibility == "public"
+
     is_owner = str(quiz["owner_id"]) == str(current_user.user_id)
     if not is_owner:
         # Chỉ cho phép Admin tắt công khai (gỡ kiểm duyệt); user thường bị chặn 403
-        if payload.is_public:
+        if target_visibility != "private":
             raise _api_error(403, "FORBIDDEN", "Bạn không có quyền thay đổi trạng thái công khai của bộ đề này.")
         prof_resp = (
             supabase.table("profiles")
@@ -755,7 +877,7 @@ def update_quiz_visibility(
         if not prof_row or prof_row.get("role") != "admin":
             raise _api_error(403, "FORBIDDEN", "Bạn không có quyền thay đổi trạng thái công khai của bộ đề này.")
 
-    if payload.is_public:
+    if target_visibility in ("public", "unlisted"):
         q_resp = (
             supabase.table("questions")
             .select("id, question_type, options, correct_answers, sub_questions")
@@ -767,15 +889,16 @@ def update_quiz_visibility(
             raise _api_error(
                 400,
                 "INVALID_QUIZ_FOR_PUBLIC",
-                "Bộ đề phải có ít nhất 1 câu hỏi trước khi công khai.",
+                "Bộ đề phải có ít nhất 1 câu hỏi trước khi chia sẻ hoặc công khai.",
             )
-        missing_count = sum(1 for q in questions if not _question_has_valid_answer(q))
-        if missing_count > 0:
-            raise _api_error(
-                400,
-                "INVALID_QUIZ_FOR_PUBLIC",
-                f"Còn {missing_count} câu hỏi chưa có đáp án đầy đủ. Vui lòng hoàn thiện trước khi công khai.",
-            )
+        if target_is_public:
+            missing_count = sum(1 for q in questions if not _question_has_valid_answer(q))
+            if missing_count > 0:
+                raise _api_error(
+                    400,
+                    "INVALID_QUIZ_FOR_PUBLIC",
+                    f"Còn {missing_count} câu hỏi chưa có đáp án đầy đủ. Vui lòng hoàn thiện trước khi công khai.",
+                )
 
         author_resp = (
             supabase.table("profiles")
@@ -792,29 +915,36 @@ def update_quiz_visibility(
         )
         author_name = raw_name or "Thành viên StudyCorner"
         now_iso = datetime.now(timezone.utc).isoformat()
+        share_code = str(quiz.get("share_code") or "").strip() or generate_share_code(6)
 
         supabase.table("quizzes").update(
             {
-                "is_public": True,
-                "published_at": now_iso,
+                "is_public": target_is_public,
+                "visibility": target_visibility,
+                "share_code": share_code,
+                "published_at": now_iso if target_is_public else quiz.get("published_at"),
                 "author_name": author_name,
             }
         ).eq("id", str(quiz_id)).execute()
 
         return UpdateQuizVisibilityResponse(
             id=quiz_id,
-            is_public=True,
-            published_at=now_iso,
+            is_public=target_is_public,
+            visibility=target_visibility,
+            share_code=share_code,
+            published_at=now_iso if target_is_public else (str(quiz["published_at"]) if quiz.get("published_at") else None),
             author_name=author_name,
         )
 
-    supabase.table("quizzes").update({"is_public": False}).eq(
-        "id", str(quiz_id)
-    ).execute()
+    supabase.table("quizzes").update(
+        {"is_public": False, "visibility": "private"}
+    ).eq("id", str(quiz_id)).execute()
 
     return UpdateQuizVisibilityResponse(
         id=quiz_id,
         is_public=False,
+        visibility="private",
+        share_code=str(quiz["share_code"]) if quiz.get("share_code") else None,
         published_at=str(quiz["published_at"]) if quiz.get("published_at") else None,
         author_name=str(quiz["author_name"]) if quiz.get("author_name") else None,
     )

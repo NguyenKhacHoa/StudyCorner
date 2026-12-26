@@ -18,7 +18,21 @@ import { createClient } from "@/lib/supabase/client";
 import {
   ExtractionJobStatusSchema,
   type ExtractionJobStatus,
+  type QuestionType,
+  type TheoryDifficulty,
+  type TheoryQuestionCountMode,
 } from "@/types/quiz.schema";
+
+export type ExtractionJobMode = "extract_exam" | "generate_from_theory";
+
+export interface UploadDocumentOptions {
+  mode?: ExtractionJobMode;
+  question_count_mode?: TheoryQuestionCountMode;
+  question_count?: number | null;
+  question_types?: QuestionType[];
+  difficulty?: TheoryDifficulty;
+  generate_cheat_sheet?: boolean;
+}
 
 export const EXTRACTION_HISTORY_QUERY_KEY = ["studycorner", "extraction-jobs"] as const;
 
@@ -123,8 +137,12 @@ export function useExtractionJob() {
     }
   }, [activeJobQuery.data?.status, queryClient]);
 
-  const uploadMutation = useMutation<ExtractionJobStatus, Error, File>({
-    mutationFn: async (rawFile) => {
+  const uploadMutation = useMutation<
+    ExtractionJobStatus,
+    Error,
+    { file: File; options?: UploadDocumentOptions }
+  >({
+    mutationFn: async ({ file: rawFile, options }) => {
       const precheck = validateUploadFile(rawFile);
       if (!precheck.ok) {
         throw new Error(precheck.message);
@@ -175,13 +193,31 @@ export function useExtractionJob() {
         throw new Error(`Không thể khởi tạo tiến trình bóc tách: ${insertError.message}`);
       }
 
+      const requestBody: Record<string, unknown> = {
+        job_id: jobId,
+        mode: options?.mode ?? "extract_exam",
+      };
+      if (options?.mode === "generate_from_theory") {
+        const countMode = options.question_count_mode ?? "auto";
+        requestBody.question_count_mode = countMode;
+        if (countMode === "custom" && typeof options.question_count === "number") {
+          requestBody.question_count = options.question_count;
+        }
+        requestBody.question_types =
+          options.question_types && options.question_types.length > 0
+            ? options.question_types
+            : ["single_choice", "short_answer"];
+        requestBody.difficulty = options.difficulty ?? "mixed";
+        requestBody.generate_cheat_sheet = options.generate_cheat_sheet ?? true;
+      }
+
       const { response, payload } = await fetchWithSupabaseAuth(
         supabase,
         "/api/extraction/jobs",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ job_id: jobId }),
+          body: JSON.stringify(requestBody),
         },
       );
 
@@ -273,7 +309,8 @@ export function useExtractionJob() {
     activeJobError: activeJobQuery.error,
     refetchActiveJob: activeJobQuery.refetch,
 
-    uploadDocument: uploadMutation.mutateAsync,
+    uploadDocument: (file: File, options?: UploadDocumentOptions) =>
+      uploadMutation.mutateAsync({ file, options }),
     isUploading: uploadMutation.isPending,
     uploadError: uploadMutation.error,
     resetUploadError: uploadMutation.reset,

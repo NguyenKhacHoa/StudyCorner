@@ -82,3 +82,50 @@ export async function fetchWithSupabaseAuth(
   const payload: unknown = await response.json().catch(() => null);
   return { response, payload };
 }
+
+export interface AuthBlobFetchResult {
+  response: Response;
+  blob: Blob | null;
+  errorPayload: unknown;
+}
+
+/**
+ * Tải file nhị phân (.docx, .pdf, .csv) từ FastAPI Backend kèm Supabase Bearer token.
+ * Tự động refresh token và retry 1 lần khi gặp 401.
+ */
+export async function fetchBlobWithSupabaseAuth(
+  supabase: SupabaseAuthLike,
+  path: string,
+  init: RequestInit = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<AuthBlobFetchResult> {
+  const url = `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
+  const token = await resolveAccessToken(supabase);
+
+  const sendRequest = (bearerToken: string) => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${bearerToken}`);
+    return fetchImpl(url, { ...init, credentials: "omit", headers });
+  };
+
+  let response = await sendRequest(token);
+
+  if (response.status === 401) {
+    const {
+      data: { session: refreshed },
+      error: refreshError,
+    } = await supabase.auth.refreshSession();
+
+    if (!refreshError && refreshed?.access_token) {
+      response = await sendRequest(refreshed.access_token);
+    }
+  }
+
+  if (!response.ok) {
+    const errorPayload: unknown = await response.json().catch(() => null);
+    return { response, blob: null, errorPayload };
+  }
+
+  const blob = await response.blob();
+  return { response, blob, errorPayload: null };
+}

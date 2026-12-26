@@ -896,3 +896,333 @@ Khắc phục nguyên nhân `Failed to fetch` khi gọi Admin API (hỗ trợ c�
   - Frontend `npx vitest run --pool=threads --maxWorkers=1` (gồm `frontend/src/hooks/useQuizLibrary.test.ts`): **12 test files, 101 passed, 0 failed**.
 - **Chưa verify:**
   - Chạy migration `supabase/migrations/011_public_quizzes_community.sql` trên Supabase Dashboard SQL Editor thật.
+
+
+---
+
+## Tối Ưu UX Màn Hình Làm Bài (`/study/[quizId]`) (2026-12-26)
+
+### 1. Nút điều hướng & Nút Lưu câu trả lời (`study/[quizId]/page.tsx`, `useQuizPlayer.ts`)
+- Đổi nút **`Câu tiếp theo`** sang style nổi bật chính (`bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 shadow-sm`, kèm `→`) và **`Câu trước`** sang style phụ tương phản rõ (`bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-medium px-4 py-2.5`, kèm `←`).
+- Bổ sung nút **`Lưu câu trả lời`** riêng cho `short_answer` và `long_answer` với trạng thái `Chưa lưu` (vàng cam nổi bật) và `Đã lưu` (xanh lá); đồng bộ `saved_answers` trong `localStorage` autosave và vẫn tự động gom nội dung đang gõ khi nộp bài để không mất bài.
+
+### 2. Phím tắt bàn phím an toàn (`resolveStudyKeyboardShortcut`)
+- `←` / `→` chỉ chuyển câu khi KHÔNG focus trong `<input>` / `<textarea>`.
+- `Alt + ←` / `Alt + →` chuyển câu mọi lúc kể cả khi đang gõ; `Esc` thoát focus (`blur`) khỏi ô nhập liệu.
+- `1`–`4` / `A`–`D` chọn nhanh đáp án trắc nghiệm theo thứ tự hiển thị (khi không focus ô nhập); `Ctrl/Cmd + Enter` lưu câu trả lời (và chấm ngay ở Practice Mode); `F` bật/tắt cờ `Đánh dấu xem lại`.
+- Cập nhật thanh gợi ý phím tắt bên dưới card câu hỏi khớp đầy đủ.
+
+### 3. Chuẩn hóa màu sắc & trạng thái Question Navigator
+- Trắc nghiệm (`single_choice`, `multiple_choice`, `true_false`): chỉ có 2 trạng thái `Chưa làm` (trắng `bg-white border-slate-200`) và `Đã làm đủ` (xanh lá `bg-emerald-50 border-emerald-500`), không bao giờ có `Đang làm dở`.
+- `short_answer` & `long_answer`: chưa gõ → `Chưa làm`; đã gõ nhưng chưa bấm `Lưu` / sửa lại chữ / thiếu ý con → `Đang làm dở` (vàng cam `bg-amber-50 border-amber-400`); đã điền đủ và đã bấm `Lưu` (hoặc `Kiểm tra đáp án`) → `Đã làm đủ` (xanh lá).
+- `Đang xem`: giữ nguyên màu nền trạng thái thực tế và bọc viền nổi `ring-2 ring-blue-600 ring-offset-2`; `Đánh dấu xem lại`: cờ tím góc phải trên đồng bộ legend.
+
+### 4. Sửa lỗi đảo đáp án bị đảo luôn chữ A, B, C, D (`quiz-player-utils.ts`)
+- Bổ sung `stripOptionPrefix(text)` (xóa `A.`, `B)`, `c:`, `D -` ở đầu nội dung) và `formatDisplayOptions(options, { shuffle, seed })` với PRNG deterministic (`createSeededRng`) ổn định theo `attempt_id + question_id`.
+- Nhãn hiển thị luôn cố định `A, B, C, D` từ trên xuống, đồng thời giữ nguyên `id` (`original_key`) để chấm điểm và ánh xạ đáp án đúng khi xem kết quả.
+
+### 5. Cổng kiểm tra (Verification)
+- **Đã verify:**
+  - Frontend `npx tsc --noEmit`: **0 errors**.
+  - Frontend `npx vitest run --pool=threads --maxWorkers=1`: **12 test files, 104 passed, 0 failed** (gồm 3 test mới trong `useQuizPlayer.test.ts` cho `stripOptionPrefix` + seeded shuffle A–D, trạng thái dirty/saved `short_answer` vs `multiple_choice`, và `resolveStudyKeyboardShortcut`).
+- **Chưa verify:**
+  - Kiểm tra thủ công phím tắt và trải nghiệm màu sắc trực tiếp trên trình duyệt.
+
+
+---
+
+## Giai Đoạn V2 (Đợt 1) — Tạo Câu Hỏi Từ Lý Thuyết, Flashcard & Spaced Repetition SM-2 (2026-12-26)
+
+### 1. Database Migration (`supabase/migrations/012_flashcard_reviews.sql`)
+- Tạo bảng `public.flashcard_reviews` (`ease_factor`, `interval_days`, `repetitions`, `next_review_at`, `last_reviewed_at`, `UNIQUE(user_id, question_id)`).
+- Bật RLS nghiêm ngặt theo `user_id = auth.uid()`, thu hồi quyền `anon`, bổ sung 2 index `(user_id, next_review_at)` và `(user_id, quiz_id)`.
+
+### 2. Backend (`backend/`)
+- **Tạo câu hỏi từ lý thuyết (`extraction.py`, `extraction_service.py`, `gemini_client.py`):**
+  - Mở rộng `POST /api/extraction/jobs` nhận thêm `mode` (`extract_exam` | `generate_from_theory`), `question_count` (10–40), `question_types` (`multiple_choice`, `short_answer`, `long_answer`), `difficulty` (`easy` | `medium` | `hard`).
+  - Thêm `THEORY_GENERATION_SYSTEM_INSTRUCTION` chuyên biệt sinh câu hỏi kèm đáp án mẫu và giải thích ngắn theo `ExtractionResultSchema`, giữ nguyên rate limit, kiểm tra quota và magic bytes.
+- **Spaced Repetition SM-2 (`sm2_service.py`, `flashcards.py`, `main.py`):**
+  - `GET /api/flashcards/due` (lọc tùy chọn theo `quiz_id`, hỗ trợ cả bộ đề của mình và `is_public = true`, cô lập hoàn toàn dữ liệu review theo `current_user.user_id`).
+  - `POST /api/flashcards/review`: tính SM-2 cho 4 mức `again` / `hard` / `good` / `easy` (`ease_factor >= 1.30`) và upsert vào `flashcard_reviews`.
+
+### 3. Frontend (`frontend/`)
+- **Trang `/upload`:** Bổ sung bộ chuyển đổi 2 chế độ **Bóc tách đề thi có sẵn** vs **Tạo câu hỏi từ lý thuyết** cùng form cấu hình số lượng câu (10/20/30), loại câu hỏi và độ khó.
+- **Flashcard & Spaced Repetition (`FlashcardPlayer.tsx`, `useFlashcards.ts`, `/study/[quizId]/flashcards`, `/flashcards/due`):**
+  - Giao diện lật thẻ hỗ trợ KaTeX, tùy chọn ẩn/hiện đáp án gợi ý cho MCQ, phím tắt `Space` lật thẻ và `1`–`4` đánh giá mức nhớ kèm nhãn thời gian dự kiến.
+- **Trang chủ (`/`) & Thư viện (`/quizzes`):** Bổ sung banner **`Cần ôn hôm nay (X thẻ Flashcard)`** dẫn tới `/flashcards/due` và nút **`Flashcard`** cạnh `Làm bài` ở cả *Bộ đề của tôi* và *Thư viện cộng đồng*.
+
+### 4. Cổng kiểm tra (Verification)
+- **Đã verify:**
+  - Backend `pytest` (gồm `backend/tests/test_v2_flashcards_and_theory.py`): **69 passed, 0 failed**.
+  - Frontend `npx tsc --noEmit`: **0 errors**.
+  - Frontend `npx vitest run --pool=threads --maxWorkers=1` (gồm `frontend/src/lib/flashcard-utils.test.ts`): **13 test files, 107 passed, 0 failed**.
+  - Đã cập nhật `docs/SCHEMA.md` và append kết quả vào `docs/PROGRESS.md`.
+- **Chưa verify:**
+  - Chạy migration `supabase/migrations/012_flashcard_reviews.sql` trên Supabase Dashboard SQL Editor và test sinh câu hỏi từ file lý thuyết thật bằng `GEMINI_API_KEY`.
+
+
+---
+
+## Tái Cấu Trúc UX/IA — Sidebar Gọn, Thẻ Bộ Đề Tối Giản & Trang Hub `/quizzes/[id]` (2026-12-26)
+
+### 1. Sidebar gọn gàng (`AppShell.tsx`)
+- Đưa nút CTA chính **`+ Tạo bộ đề`** (`/upload`) lên đầu Sidebar.
+- Khóa gọn 3 mục điều hướng chính (`Trang chủ`, `Thư viện bộ đề`, `Lịch sử & Câu sai`) và nhóm dưới cùng tách bằng đường kẻ mảnh (`Hồ sơ & Hạn mức`, `Quản trị hệ thống` cho Admin, box hạn mức, user menu).
+
+### 2. Tối giản thẻ bộ đề ở Thư viện (`frontend/src/app/quizzes/page.tsx`)
+- Gỡ bỏ hàng nút chật chội khỏi bề mặt thẻ ở cả 2 tab *Bộ đề của tôi* và *Thư viện cộng đồng*.
+- Mỗi thẻ chỉ giữ 4 thông tin cốt lõi (badge môn học + trạng thái + menu `•••`, tên bộ đề `line-clamp-2`, số câu hỏi/tác giả, hiệu ứng hover); bấm toàn bộ thẻ mở `/quizzes/[id]`, bấm `•••` gọi `e.stopPropagation()` mở menu thao tác tương ứng chủ sở hữu hoặc người xem cộng đồng.
+
+### 3. Trang Trung tâm Chi tiết bộ đề (`useQuizDetail.ts` & `frontend/src/app/quizzes/[id]/page.tsx`)
+- Breadcrumb `Thư viện bộ đề / <Tên bộ đề>`, thông tin bộ đề, cụm thao tác góc phải chỉ hiện cho chủ sở hữu (`Chia sẻ` mở modal bật/tắt Công khai + copy link, menu `•••` chứa `Chỉnh sửa câu hỏi` và `Xóa bộ đề` kèm confirm modal).
+- 3 thẻ chế độ học lớn (`Luyện tập`, `Thi thử`, `Flashcard` kèm badge số thẻ cần ôn nếu > 0).
+- 2 Tab bên dưới: `Danh sách câu hỏi (N)` (công tắc `Hiện đáp án mẫu` mặc định tắt) và `Lịch sử làm bộ đề này`.
+
+### 4. Tinh gọn Trang chủ (`frontend/src/app/page.tsx`) & Điều hướng ngược nhất quán
+- Trang chủ tập trung "Vào là học ngay": banner ưu tiên `Cần ôn hôm nay: X thẻ` (`/flashcards/due`), thanh hành động nhanh (`Tạo bộ đề mới`, `Ôn câu hay sai`), thống kê nhanh và lưới 3–6 bộ đề gần đây click mở `/quizzes/[id]`.
+- Đồng bộ nút `Quay lại` trên `/study/[quizId]`, `/study/[quizId]/flashcards` và `/editor/[id]` trỏ về `/quizzes/[id]`.
+
+### 5. Cổng kiểm tra (Verification)
+- **Đã verify:**
+  - Frontend `npx tsc --noEmit`: **0 errors**.
+  - Frontend `npx vitest run --pool=threads --maxWorkers=1`: **14 test files, 109 passed, 0 failed** (gồm `useQuizDetail.test.ts` và `useQuizLibrary.test.ts`).
+- **Chưa verify:**
+  - Kiểm tra trải nghiệm click/điều hướng trực tiếp trên trình duyệt.
+
+
+---
+
+## Chuyển Trang Chi Tiết Bộ Đề (`/quizzes/[id]`) Sang Bố Cục 2 Cột Sticky (2026-12-26)
+
+### 1. Bố cục 2 cột thoáng mắt (`frontend/src/app/quizzes/[id]/page.tsx`)
+- Mở rộng container `w-full max-w-7xl mx-auto px-4 sm:px-6 py-6`, đặt Breadcrumb gọn ngay trên lưới 2 cột `grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] gap-6 lg:gap-8 items-start`.
+- Để toàn trang cuộn tự nhiên theo cửa sổ trình duyệt, không có thanh cuộn lồng nhau.
+- **Cột trái (`lg:sticky lg:top-6 space-y-4`):** Card thông tin bộ đề (môn học, trạng thái, tiêu đề `text-xl font-bold`, metadata, nút `Chia sẻ` + menu `•••` chỉ hiện cho chủ sở hữu) và khối 3 chế độ học (`Luyện tập`, `Thi thử`, `Flashcard` kèm badge số thẻ cần ôn) xếp dọc dạng list-card gọn gàng không bóp chữ.
+- **Cột phải (`min-w-0 space-y-4`):** Thanh điều khiển 2 Tab (`Danh sách câu hỏi (N)`, `Lịch sử làm bộ đề này (M)`) + công tắc `Hiện đáp án mẫu` (mặc định tắt); bổ sung ô tìm kiếm nhanh nội dung câu hỏi & bộ lọc theo loại câu hỏi (`Tất cả`, `Trắc nghiệm`, `Trả lời ngắn`, `Tự luận`) kèm hiển thị `Đang hiện X / N câu` và nút `Xóa bộ lọc`.
+
+### 2. Helper & Cổng kiểm tra (Verification)
+- Bổ sung `filterQuizDetailQuestions` và `getAvailableDetailTypeFilters` trong `frontend/src/hooks/useQuizDetail.ts`.
+- **Đã verify:**
+  - Frontend `npx tsc --noEmit`: **0 errors**.
+  - Frontend `npx vitest run --pool=threads --maxWorkers=1` (gồm `useQuizDetail.test.ts`): **14 test files, 110 passed, 0 failed**.
+- **Chưa verify:**
+  - Kiểm tra cuộn sticky và tìm kiếm trực tiếp trên trình duyệt desktop/mobile.
+
+
+---
+
+## Nâng Cấp Sinh Đề Từ Lý Thuyết (Auto/Custom, Bloom, Chunking) & Thiết Kế Lại `/upload` 2 Cột (2026-12-26)
+
+### 1. Đồng bộ loại câu hỏi (`SUPPORTED_QUESTION_TYPES`)
+- Xuất hằng số dùng chung `SUPPORTED_QUESTION_TYPES` (5 loại chuẩn của hệ thống: `single_choice`, `multiple_choice`, `true_false`, `short_answer`, `long_answer` kèm `label`, `shortDescription`) tại `backend/app/schemas/quiz.py` và `frontend/src/types/quiz.schema.ts`.
+
+### 2. Backend (`extraction.py` & `extraction_service.py`)
+- Bổ sung `question_count_mode` (`"auto"` mặc định | `"custom"` với `5..100`, trả `422` nếu ngoài khoảng hoặc thiếu khi `custom`), và `difficulty` chuẩn **Thang tư duy Bloom** (`mixed`, `easy`, `medium`, `hard`).
+- Thêm `estimate_auto_question_count` (~4 câu/trang hoặc ~1 câu/120 từ, kẹp `[8, 60]`), `split_text_for_theory_chunks` & `allocate_chunk_question_targets` (tự động chia cụm <= 25 câu/lần gọi khi tổng câu > 30), và `deduplicate_stems` trong `merge_and_normalize_results` để loại câu trùng lặp.
+- Thêm `build_theory_generation_prompt` tiêm tiêu chí Bloom chi tiết cho đủ 4 mức (`mixed`, `easy`, `medium`, `hard`).
+
+### 3. Frontend (`quiz.schema.ts`, `useExtractionJob.ts`, `/upload/page.tsx`)
+- Thiết kế lại `/upload` theo bố cục 2 cột `max-w-7xl`, `lg:grid-cols-[minmax(0,1fr)_380px]`:
+  - **Cột trái:** 2 thẻ chọn chế độ gọn + khối cấu hình xếp 3 hàng ngang rõ ràng (`Số lượng câu hỏi` Tự động / Tùy chỉnh 5–100 + preset `15`/`30`/`50`; `Loại câu hỏi` từ `SUPPORTED_QUESTION_TYPES` + `Chọn tất cả`; `Độ khó Bloom` + dòng mô tả tiêu chí ngay bên dưới) + vùng kéo thả file & nút CTA chính (`Bóc tách đề thi` / `Tạo bộ câu hỏi`).
+  - **Cột phải (`lg:sticky lg:top-6`):** Thẻ tóm tắt **Hạn mức hôm nay** và Card **Lịch sử tài liệu đã tải lên** kèm nút `Duyệt đề`, `Xóa`, `Làm mới`.
+
+### 4. Cổng kiểm tra (Verification)
+- **Đã verify:**
+  - Backend `pytest` (`test_v2_flashcards_and_theory.py`): **71 passed, 0 failed**.
+  - Frontend `npx tsc --noEmit`: **0 errors**.
+  - Frontend `npx vitest run --pool=threads --maxWorkers=1` (`useExtractionJob.test.ts`): **14 test files, 112 passed, 0 failed**.
+- **Chưa verify:**
+  - Test chạy sinh câu hỏi thật từ tài liệu lý thuyết dài (> 30 câu) bằng `GEMINI_API_KEY` trực tiếp.
+
+
+---
+
+## V2 (Đợt 1/3) — Cache Giải Thích AI, Cheat Sheet Lý Thuyết & Ghi Chú / Đánh Dấu Câu Tủ (2026-12-26)
+
+### 1. Database Migration (`supabase/migrations/013_ai_cache_cheatsheet_annotations.sql`)
+- Thêm `ai_explanation`, `ai_explanation_updated_at` vào `public.questions` và `cheat_sheet_md` vào `public.quizzes`.
+- Tạo bảng `public.user_question_annotations` (`is_bookmarked`, `note <= 2000 ký tự`, `UNIQUE (user_id, question_id)`), bật RLS chỉ cho `user_id = auth.uid()`, cấp quyền tường minh `GRANT ALL TO service_role` và `GRANT SELECT, INSERT, UPDATE, DELETE TO authenticated`.
+
+### 2. Backend FastAPI (Android/Kotlin-ready Pydantic schemas)
+- **AI Explanation Cache & Free Tier (`config.py`, `gemini_client.py`, `quiz_actions.py`):**
+  - Chuẩn hóa model mặc định `gemini-3.5-flash-lite` (đọc từ `GEMINI_MODEL`), exponential backoff retry cho lỗi `429 / 503`.
+  - `POST /api/questions/{question_id}/explain` (hỗ trợ `?force_refresh=true`): đọc cache từ `ai_explanation` trước — cache hit trả ngay `cached=True`, tốn **0 request Gemini** và **không trừ rate limit AI**.
+- **Cheat Sheet (`gemini_client.py`, `extraction.py`, `extraction_service.py`, `quiz_actions.py`):**
+  - Thêm `generate_cheat_sheet: bool = True` cho luồng `generate_from_theory`.
+  - Thêm `POST /api/quizzes/{quiz_id}/cheat-sheet` cho chủ sở hữu tạo/tạo lại Cheat Sheet Markdown + KaTeX và lưu vào `quizzes.cheat_sheet_md`.
+- **Ghi chú & Đánh dấu câu tủ (`annotations.py`, `quiz_actions.py`, `main.py`):**
+  - `GET /api/quizzes/{quiz_id}/annotations`, `PUT /api/questions/{question_id}/annotation`, `GET /api/bookmarks`.
+  - Bổ sung `bookmarked_only: bool = False` cho `POST /api/quizzes/{quiz_id}/start`.
+
+### 3. Frontend
+- **`useAnnotations.ts` & `QuestionAnnotationControls.tsx`:** Nút Ngôi sao (`Đánh dấu câu tủ`) và khung `Ghi chú cá nhân` tích hợp đồng bộ tại `/quizzes/[id]`, `/study/[quizId]` và `FlashcardPlayer`.
+- **`/quizzes/[id]`:** Bổ sung Tab thứ 3 **`Tóm tắt (Cheat Sheet)`** (hiện nút `Tạo tóm tắt bằng AI` cho chủ sở hữu khi chưa có), chip lọc `Câu tủ (X)` và lối tắt `Chỉ làm câu tủ`.
+- **`/study/[quizId]` & `/upload`:** Hiển thị nhãn **`Đã lưu sẵn`** khi giải thích AI đọc từ cache DB; thêm tùy chọn `Chỉ làm câu tủ` khi cấu hình bài làm; thêm checkbox mặc định bật `Tạo kèm bảng tóm tắt ý chính (Cheat Sheet)` ở `/upload`.
+
+### 4. Cổng kiểm tra (Verification)
+- **Đã verify:**
+  - Backend `pytest` (`test_v2_ai_cache_cheatsheet_annotations.py` + `test_security.py`): **74 passed, 0 failed**.
+  - Frontend `npx tsc --noEmit`: **0 errors**.
+  - Frontend `npx vitest run --pool=threads --maxWorkers=1` (`useAnnotations.test.ts`): **15 test files, 114 passed, 0 failed**.
+  - Đã cập nhật `docs/SCHEMA.md` và append kết quả vào `docs/PROGRESS.md`.
+- **Chưa verify:**
+  - Chạy migration `supabase/migrations/013_ai_cache_cheatsheet_annotations.sql` trên Supabase Dashboard SQL Editor thật.
+
+
+---
+
+## Đợt 2/3 — Chia sẻ qua mã/link nhóm, Trộn nhiều bộ đề (Exam Mixer) & Xuất dữ liệu (.docx / PDF / CSV)
+
+### Những gì đã hoàn thành
+1. **Database Migration:** Tạo `supabase/migrations/014_share_groups_mixer_export.sql` bổ sung `visibility` (`private`/`unlisted`/`public`), `share_code` trên `public.quizzes`, tạo bảng `public.quiz_access_grants` kèm RLS & `GRANT`, và cập nhật RLS `SELECT` cho `quizzes`/`questions`.
+2. **Backend (`backend/`):**
+   - `app/services/export_service.py`: xuất `.docx` (`python-docx`), `.pdf` (Unicode tiếng Việt qua `pymupdf.Story`), và `.csv` (UTF-8 BOM định dạng `Question,Answer,Explanation,Tags` cho Anki/Excel).
+   - `app/routers/quiz_sharing_and_tools.py` & `app/routers/quiz_actions.py`:
+     - Cập nhật `PATCH /api/quizzes/{quiz_id}/visibility` hỗ trợ 3 mức hiển thị và tự sinh `share_code` 6 ký tự dễ đọc.
+     - `POST /api/quizzes/{quiz_id}/share-code/regenerate` (chủ sở hữu tạo lại mã).
+     - `POST /api/quizzes/join` xác thực mã `unlisted`/`public`, lưu `quiz_access_grants`, trả `quiz_id`.
+     - `POST /api/quizzes/mix` kiểm tra quyền đọc toàn bộ nguồn, rút ngẫu nhiên không trùng, tạo bộ đề mới gắn nhãn `"Đề tổng hợp"`.
+     - `GET /api/quizzes/{quiz_id}/export?format=docx|pdf|csv&include_answers=true|false`.
+3. **Frontend (`frontend/`):**
+   - `src/lib/api-client.ts`: thêm `fetchBlobWithSupabaseAuth` (`credentials: "omit"`, Bearer token + 401 refresh retry).
+   - `src/hooks/useQuizDetail.ts` & `src/app/quizzes/[id]/page.tsx`: nâng cấp Modal Chia sẻ 3 chế độ (hiển thị mã 6 ký tự cỡ lớn, Copy mã, Copy link mời `/join?code=...`, Tạo lại mã) và thêm Modal Xuất bộ đề (`.docx` / PDF / CSV + tùy chọn kèm đáp án & giải thích).
+   - `src/app/join/page.tsx`: trang `/join` tự động xử lý `?code=...` và nhập mã thủ công.
+   - `src/hooks/useQuizLibrary.ts` & `src/app/quizzes/page.tsx`: thêm nút & modal **Nhập mã bộ đề** và **Trộn đề thi** (Exam Mixer).
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Backend Pytest (`backend/tests/test_v2_sharing_mixer_export.py` + toàn bộ suite): **78 passed**.
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **16 test files / 118 tests passed**.
+- Chưa verify thực tế trên trình duyệt với Supabase cloud sau khi chạy migration `014_share_groups_mixer_export.sql`.
+
+
+---
+
+## Đợt 3/3 — Dashboard Thống Kê Tiến Độ Học Tập & Quản Trị Hệ Thống Nâng Cao
+
+### Những gì đã hoàn thành
+1. **Database Migration:** Tạo `supabase/migrations/015_ai_usage_logs.sql` định nghĩa bảng `public.ai_usage_logs` kèm index `(created_at DESC)`, `(user_id, created_at DESC)`, RLS chỉ Admin đọc được và `GRANT` cho `service_role` / `authenticated`.
+2. **Backend (`backend/`):**
+   - `app/services/ai_usage_logger.py` & `app/services/gemini_client.py`: tự động ghi log nhẹ (`try/except`, non-blocking) mỗi khi gọi Gemini thật (`extract_exam`, `generate_theory`, `grade_batch`, `explain`, `cheat_sheet`, ghi nhận `success`/`rate_limited`/`error` và token).
+   - `app/routers/analytics.py` (`GET /api/analytics/overview`): tính `streak_days` (UTC+7 theo ngày làm bài + ôn Flashcard), `total_attempts`, `avg_score`, `total_questions_answered`, `due_flashcards_count`, `bookmarked_count`, `score_trend` (14 ngày gần nhất) và `subject_breakdown` (xếp môn yếu nhất lên đầu).
+   - `app/services/cleanup_service.py` & `app/routers/admin.py`:
+     - `GET /api/admin/analytics`: thống kê user hoạt động 7 ngày, lượt gọi Gemini hôm nay / 7 ngày, số lỗi `429`, phân bổ bộ đề (`public`/`unlisted`/`private`), biểu đồ 7 ngày và Top 5 tài khoản dùng AI hôm nay.
+     - `GET /api/admin/cleanup/preview` & `POST /api/admin/cleanup/run`: quét thử và dọn dẹp an toàn các lượt `in_progress` > 30 ngày và job upload lỗi/rác > 14 ngày kèm file tạm trên Storage.
+3. **Frontend (`frontend/`):**
+   - `src/hooks/useUserAnalyticsOverview.ts` & `src/app/page.tsx`: nâng cấp Trang chủ thành Dashboard học tập (`max-w-7xl mx-auto`) với Banner ưu tiên + Streak, 4 thẻ chỉ số nhanh, biểu đồ SVG điểm 14 ngày gần nhất, thanh tiến độ tỷ lệ đúng theo môn (cảnh báo đỏ/cam cho môn < 60%), và lưới Bộ đề gần đây.
+   - `src/types/admin.schema.ts`, `src/hooks/useAdminDashboard.ts`, `src/app/admin/page.tsx`: tái cấu trúc trang `/admin` thành 3 tab rõ ràng (**Tổng quan & Hạn mức AI** | **Người dùng & Bộ đề** | **Dọn dẹp hệ thống**) kèm thanh cảnh báo Free Tier, biểu đồ 7 ngày, bảng top AI users, nút Quét dữ liệu rác và Modal xác nhận trước khi Dọn dẹp ngay.
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Backend Pytest (`backend/tests/test_v2_analytics_and_admin.py` + toàn bộ suite): **83 passed**.
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **17 test files / 121 tests passed**.
+- Chưa verify thực tế trên trình duyệt với Supabase cloud sau khi chạy migration `015_ai_usage_logs.sql`.
+
+
+---
+
+## Học nhóm tương tác thật — Live Quiz Battle & Mẹo nhớ cộng đồng (Mnemonics)
+
+### Những gì đã hoàn thành
+1. **Database Migration:** Tạo `supabase/migrations/016_live_battle_and_mnemonics.sql` gồm 5 bảng (`battle_rooms`, `battle_participants`, `battle_answers`, `question_mnemonics`, `mnemonic_upvotes`), RLS, `GRANT` đầy đủ và bật Supabase Realtime publication cho `battle_rooms` & `battle_participants`.
+2. **Backend (`backend/`):**
+   - `app/routers/battles.py`: `POST /api/battles`, `POST /api/battles/join`, `GET /api/battles/{room_code}` (ẩn tuyệt đối `correct_answers`/`explanation` khi đang thi), `POST /api/battles/{room_code}/start`, `POST /api/battles/{room_code}/next` (chỉ host, trả 403 với user khác), `POST /api/battles/{room_code}/answer` (tự tính `time_taken_ms` từ `question_started_at`, cộng 500–1000 điểm khi đúng, chặn nộp trùng 409).
+   - `app/routers/mnemonics.py`: `GET /api/questions/{question_id}/mnemonics`, `POST /api/questions/{question_id}/mnemonics` (chỉ bộ đề `public`/`unlisted`), `POST /api/mnemonics/{mnemonic_id}/upvote` (toggle upvote + đồng bộ `upvotes_count`), `DELETE /api/mnemonics/{mnemonic_id}` (chỉ tác giả hoặc Admin).
+3. **Frontend (`frontend/`):**
+   - `src/hooks/useBattleRoom.ts` & `src/app/battle/[roomCode]/page.tsx`: subscribe Supabase Realtime (`postgres_changes` + fallback polling), đầy đủ 3 trạng thái **Sảnh chờ** (mã 6 ký tự lớn, Copy mã/link, nút Bắt đầu chỉ hiện cho Host), **Đang thi** (đếm ngược mượt, KaTeX, 4 ô đáp án, bảng xếp hạng mini, nút chuyển câu cho Host) và **Bảng vàng** (Top 3 Podium + bảng xếp hạng đầy đủ).
+   - `src/hooks/useMnemonics.ts` & `src/components/CommunityMnemonicsBox.tsx`: tích hợp gọn cạnh Ghi chú cá nhân tại `/quizzes/[id]`, mặt sau Flashcard (`FlashcardPlayer.tsx`), và `/study/[quizId]` sau khi xem đáp án.
+   - Tích hợp nút **Đấu trường nhóm** trong `/quizzes/[id]` và chuyển đổi 2 tab `Mã bộ đề` / `Mã phòng đấu` trong `/join` và modal Nhập mã ở `/quizzes`.
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Backend Pytest (`backend/tests/test_v2_battle_and_mnemonics.py` + toàn bộ suite): **86 passed**.
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **18 test files / 123 tests passed**.
+- Chưa verify thực tế Realtime đa tab trên trình duyệt sau khi chạy migration `016_live_battle_and_mnemonics.sql` trên Supabase cloud.
+
+
+---
+
+## Đồng hồ Pomodoro & Lưu nháp Offline (Offline-First Cache)
+
+### Những gì đã hoàn thành
+1. **Database Migration:** Tạo `supabase/migrations/017_pomodoro_and_offline_sync.sql` định nghĩa `study_focus_sessions` (`UNIQUE (user_id, client_event_id)`) và `sync_processed_events` kèm RLS, index và `GRANT`.
+2. **Backend (`backend/`):**
+   - `app/routers/focus.py`: `POST /api/focus/sessions` idempotent theo `(user_id, client_event_id)`.
+   - `app/routers/analytics.py`: bổ sung `focus_minutes_today`, `focus_minutes_7d`, `focus_minutes_total` vào `GET /api/analytics/overview` và tính ngày hoàn thành Pomodoro vào `streak_days`.
+   - `app/routers/sync.py`: `GET /api/quizzes/{quiz_id}/offline-bundle` (trả trọn gói metadata + `cheat_sheet_md` + câu hỏi + `ai_explanation` + SM-2 reviews + annotations, kiểm tra quyền truy cập) và `POST /api/sync/batch` (đồng bộ idempotent `flashcard_reviews` theo `reviewed_at ASC` + `focus_sessions` + `annotations`, trả `synced_count`, `skipped_duplicates`, `processed_event_ids`).
+3. **Frontend (`frontend/`):**
+   - `src/lib/offlineDb.ts`: lớp IndexedDB SSR-safe (2 store `quiz_bundles` và `sync_queue`), hỗ trợ `downloadOfflineQuizBundle` và `flushOfflineSyncQueue`.
+   - `src/components/PomodoroWidget.tsx`: pill đếm ngược gọn (`🍅 25:00`) tích hợp ở header `/study/[quizId]` và `FlashcardPlayer.tsx`, chọn preset `25/5`, `50/10`, `15/3`, tự lưu `POST /api/focus/sessions` hoặc xếp hàng offline khi mất mạng.
+   - `src/components/OfflineSyncBanner.tsx` (mount trong `AppShell.tsx`): hiển thị thanh thông báo chế độ Offline + số thao tác chờ đồng bộ, tự động flush `POST /api/sync/batch` khi có mạng trở lại.
+   - Tích hợp nút **Lưu học Offline** / **Sẵn sàng Offline** trong `/quizzes/[id]`, fallback đọc Flashcard từ IndexedDB và xếp hàng review khi offline trong `useFlashcards.ts`, và thêm thẻ **Giờ tập trung** trên Dashboard `/`.
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Backend Pytest (`backend/tests/test_v2_pomodoro_and_offline_sync.py` + toàn bộ suite): **89 passed**.
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **19 test files / 125 tests passed**.
+- Chưa verify thực tế trên trình duyệt khi bật chế độ Offline trong DevTools sau khi chạy migration `017_pomodoro_and_offline_sync.sql` trên Supabase cloud.
+
+
+---
+
+## Đa ngôn ngữ (i18next: VI / EN) & Theme (Light / Dark / System)
+
+### Những gì đã hoàn thành
+1. **Hệ thống Theme (`next-themes` + Tailwind v4 Dark Mode):**
+   - Cài đặt `next-themes`, bật `@custom-variant dark (&:where(.dark, .dark *));` và bổ sung bộ token `.dark` đầy đủ tương phản cao trong `frontend/src/app/globals.css` (giữ nguyên cô lập `.quiz-math-content`).
+   - Bọc `ThemeProvider` (`attribute="class"`, `defaultTheme="system"`, `enableSystem`, `disableTransitionOnChange`) trong `frontend/src/app/layout.tsx` (kèm `suppressHydrationWarning` trên `<html>`).
+2. **Hệ thống Đa ngôn ngữ (`i18next` + `react-i18next`):**
+   - Tạo `frontend/src/locales/vi.json` (mặc định) và `frontend/src/locales/en.json` khớp 100% cấu trúc key trên 12 nhóm (`common`, `nav`, `dashboard`, `library`, `quizDetail`, `upload`, `study`, `flashcards`, `battle`, `history`, `profile`, `admin`).
+   - Tạo `frontend/src/lib/i18n.ts` và `I18nProvider` lưu lựa chọn vào `localStorage` (`studycorner_lang`) và tự đồng bộ `document.documentElement.lang`.
+   - Áp dụng `useTranslation()` và điều chỉnh độ tương phản Dark Mode trên Sidebar (`AppShell.tsx`), Trang chủ Dashboard (`/`), Thư viện (`/quizzes`), Chi tiết bộ đề (`/quizzes/[id]`), Hồ sơ (`/profile`) và Quản trị (`/admin`).
+3. **Bộ chuyển đổi gọn gàng:**
+   - Tạo `frontend/src/components/PreferencesControls.tsx`: `SidebarPreferencesBar` (segmented pill `VI | EN` + nút xoay vòng `Sáng / Tối / Theo hệ thống`) đặt tại chân Sidebar ngay trên thẻ user, và `ProfilePreferencesCard` đồng bộ trong trang `/profile`.
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **20 test files / 128 tests passed** (bao gồm `src/lib/i18n-and-theme.test.ts` kiểm tra 100% key parity giữa `vi.json` & `en.json`, đổi ngôn ngữ lưu `localStorage`, và xoay vòng Theme).
+- Chưa verify trực quan Dark Mode / đổi ngôn ngữ trên trình duyệt thực tế.
+
+
+---
+
+## Mở rộng Đấu trường Live (`battle`) — Hỗ trợ Đúng/Sai, Nhiều đáp án & Trả lời ngắn
+
+### Những gì đã hoàn thành
+1. **Backend (`backend/app/routers/battles.py`):**
+   - Mở rộng `POST /api/battles` nhận tham số tùy chọn `question_types` (hỗ trợ `single_choice`, `multiple_choice` / `multi_select`, `true_false`, `short_answer`; tự động loại trừ `long_answer`), trả `400` nếu không có câu hỏi phù hợp.
+   - Mở rộng `POST /api/battles/{room_code}/answer` nhận `selected_answer: str | list[str]` và chấm điểm tức thì Tầng 1 (0 request AI):
+     - `multiple_choice` (`multi_select`): so khớp tập hợp không phân biệt thứ tự.
+     - `short_answer`: tái sử dụng `normalize_for_exact_match` (bỏ hoa/thường, dấu câu, khoảng trắng thừa; tách phương án bởi `;` hoặc `|`; chấp nhận sai lệch <= 1 ký tự với đáp án dài >= 6 ký tự).
+   - Giữ nguyên ẩn đáp án ở `GET /api/battles/{room_code}` và công thức tính điểm tốc độ `500–1000` phía server.
+2. **Frontend (`frontend/`):**
+   - `src/app/quizzes/[id]/page.tsx`: bật nút **Đấu trường nhóm** khi bộ đề có ít nhất 1 câu hỗ trợ live, thêm chip chọn loại câu kèm số lượng và tự gợi ý `25s` khi có `short_answer`.
+   - `src/app/battle/[roomCode]/page.tsx`: render riêng giao diện theo từng loại (`single_choice`/`true_false` bấm 1 chạm; `multiple_choice` chọn nhiều ô + nút **Gửi đáp án**; `short_answer` ô nhập lớn auto-focus + nhấn `Enter` gửi nhanh), áp dụng đầy đủ `useTranslation()` (`vi.json`/`en.json`) và `dark:`.
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Backend Pytest (`backend/tests/test_v2_battle_and_mnemonics.py` + toàn bộ suite): **90 passed**.
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **20 test files / 129 tests passed**.
+- Chưa verify thực tế Realtime trên trình duyệt với các loại câu mới.
+
+
+---
+
+## Chuẩn hóa i18n 100% toàn dự án (`vi.json` & `en.json`) & Guardrail khóa chặt tương lai
+
+### Những gì đã hoàn thành
+1. **Luật bắt buộc (`docs/RULES.md`):** Bổ sung mục **8. Quy tắc Đa ngôn ngữ (i18n) — Bắt buộc** cấm tuyệt đối hardcode chuỗi UI trong `frontend/src/app` và `frontend/src/components`, yêu cầu mọi text đặt trong `vi.json` & `en.json`, giữ nguyên không dịch dữ liệu người dùng tạo.
+2. **Type-Safety cho `i18next`:** Tạo `frontend/src/types/i18next.d.ts` khai báo `CustomTypeOptions` ánh xạ trực tiếp `resources` từ `vi.json` để `npx tsc --noEmit` bắt lỗi key sai ngay lúc biên dịch.
+3. **Di chuyển 100% chuỗi UI toàn dự án (31/31 file `.tsx` — giảm từ 870 dòng hardcode xuống 0):**
+   - Toàn bộ trang: `/`, `/quizzes`, `/quizzes/[id]`, `/upload`, `/study/[quizId]`, `/study/[quizId]/flashcards`, `/flashcards/due`, `/battle/[roomCode]`, `/editor/[id]`, `/history`, `/join`, `/profile`, `/admin`, `/login`, `/register`, `/forgot-password`, `/reset-password`.
+   - Toàn bộ component: `AppShell`, `FlashcardPlayer`, `PomodoroWidget`, `OfflineSyncBanner`, `QuestionAnnotationControls`, `CommunityMnemonicsBox`, `AnswerDiffView`, `PreferencesControls`, `PasswordInput`.
+   - Gom sạch vào 22 namespace đồng bộ 100% trong `frontend/src/locales/vi.json` và `frontend/src/locales/en.json`.
+4. **Cổng kiểm tra tự động khóa chặt (`frontend/src/lib/__tests__/i18n.integrity.test.ts`):**
+   - Kiểm tra đệ quy 100% key parity, không giá trị rỗng, và khớp toàn bộ biến interpolation `{{...}}` giữa `vi.json` và `en.json`.
+   - Quét tự động toàn bộ `.tsx` trong `frontend/src/app` và `frontend/src/components` — **FAIL** ngay nếu có bất kỳ chuỗi có dấu tiếng Việt nào bị hardcode.
+   - Kiểm chứng chuyển đổi ngôn ngữ sang tiếng Anh trên các nhãn chính của `/quizzes/[id]`.
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Frontend TypeScript (`npx tsc --noEmit` với strict `i18next.d.ts`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **21 test files / 132 tests passed** (**0 file vi phạm hardcode tiếng Việt**).
+- Chưa verify trực quan chuyển đổi VI ↔ EN từng trang trực tiếp trên trình duyệt.

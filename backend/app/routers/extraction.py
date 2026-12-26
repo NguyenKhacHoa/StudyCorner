@@ -1,22 +1,29 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.rate_limit import rate_limiter
 from app.core.supabase_client import get_supabase_admin_client
-from app.schemas.quiz import ExtractionJobStatus
-from app.services.extraction_service import run_extraction_job
+from app.schemas.quiz import ExtractionJobStatus, QuestionType
+from app.services.extraction_service import (
+    TheoryDifficulty,
+    TheoryGenerationOptions,
+    QuestionCountMode,
+    run_extraction_job,
+)
 from app.services.parsers.validator import FileValidationError, check_daily_quota
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/extraction", tags=["extraction"])
+
+ExtractionMode = Literal["extract_exam", "generate_from_theory"]
 
 
 class StartExtractionJobRequest(BaseModel):
@@ -25,6 +32,33 @@ class StartExtractionJobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     job_id: UUID
+    mode: ExtractionMode = "extract_exam"
+    question_count_mode: QuestionCountMode = "auto"
+    question_count: int | None = Field(default=None)
+    question_types: list[QuestionType] = Field(
+        default_factory=lambda: ["single_choice", "short_answer"],
+        min_length=1,
+    )
+    difficulty: TheoryDifficulty = "mixed"
+    generate_cheat_sheet: bool = True
+
+    @model_validator(mode="after")
+    def validate_question_count(self) -> StartExtractionJobRequest:
+        if self.mode == "generate_from_theory":
+            if self.question_count_mode == "custom":
+                if self.question_count is None:
+                    raise ValueError(
+                        "Vui lòng nhập số lượng câu hỏi khi chọn chế độ tùy chỉnh."
+                    )
+                if not (5 <= self.question_count <= 100):
+                    raise ValueError(
+                        "Số lượng câu hỏi tùy chỉnh phải nằm trong khoảng từ 5 đến 100."
+                    )
+            elif self.question_count is not None and not (5 <= self.question_count <= 100):
+                raise ValueError(
+                    "Số lượng câu hỏi phải nằm trong khoảng từ 5 đến 100."
+                )
+        return self
 
 
 def _api_error(status_code: int, code: str, message: str) -> HTTPException:
@@ -144,11 +178,30 @@ def start_extraction_job(
         }
     )
 
-    background_tasks.add_task(run_extraction_job, payload.job_id, current_user.user_id)
-    logger.info(
-        "Queued extraction job [job_id=%s user_id=%s]",
+    generation_options = (
+        TheoryGenerationOptions(
+            mode=payload.mode,
+            question_count_mode=payload.question_count_mode,
+            question_count=payload.question_count,
+            question_types=tuple(dict.fromkeys(payload.question_types)),
+            difficulty=payload.difficulty,
+            generate_cheat_sheet=payload.generate_cheat_sheet,
+        )
+        if payload.mode == "generate_from_theory"
+        else None
+    )
+
+    background_tasks.add_task(
+        run_extraction_job,
         payload.job_id,
         current_user.user_id,
+        generation_options=generation_options,
+    )
+    logger.info(
+        "Queued extraction job [job_id=%s user_id=%s mode=%s]",
+        payload.job_id,
+        current_user.user_id,
+        payload.mode,
     )
     return _row_to_job_status(updated_row)
 

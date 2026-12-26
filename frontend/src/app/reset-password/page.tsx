@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { BrandLogoMark } from "@/components/ui/Icons";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { useAuth } from "@/hooks/useAuth";
 
 export default function ResetPasswordPage() {
+  const { t } = useTranslation();
   const router = useRouter();
   const { updatePassword, isPending, error, clearError } = useAuth();
 
@@ -44,10 +46,10 @@ export default function ResetPasswordPage() {
         <BrandLogoMark className="size-10" />
         <div className="space-y-1">
           <h1 className="text-xl font-semibold text-foreground">
-            Đặt lại mật khẩu
+            {t("auth.resetTitle")}
           </h1>
           <p className="text-sm text-muted">
-            Nhập mật khẩu mới cho tài khoản StudyCorner của bạn.
+            {t("auth.resetSubtitle")}
           </p>
         </div>
       </div>
@@ -59,14 +61,14 @@ export default function ResetPasswordPage() {
               htmlFor="reset-password"
               className="block text-sm font-medium text-foreground"
             >
-              Mật khẩu mới
+              {t("auth.newPassword")}
             </label>
             <PasswordInput
               id="reset-password"
               name="password"
               autoComplete="new-password"
               required
-              placeholder="Tối thiểu 8 ký tự gồm chữ và số"
+              placeholder={t("auth.passwordRequirement")}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               hasError={Boolean(fieldErrors.password)}
@@ -83,14 +85,14 @@ export default function ResetPasswordPage() {
               htmlFor="reset-confirm-password"
               className="block text-sm font-medium text-foreground"
             >
-              Xác nhận mật khẩu mới
+              {t("auth.confirmNewPassword")}
             </label>
             <PasswordInput
               id="reset-confirm-password"
               name="confirm_password"
               autoComplete="new-password"
               required
-              placeholder="Nhập lại mật khẩu mới"
+              placeholder={t("auth.confirmNewPasswordPlaceholder")}
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               hasError={Boolean(fieldErrors.confirm_password)}
@@ -125,7 +127,7 @@ export default function ResetPasswordPage() {
             disabled={isPending}
             className="h-11 w-full cursor-pointer rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isPending ? "Đang cập nhật..." : "Đổi mật khẩu"}
+            {isPending ? t("auth.updatingPassword") : t("auth.changePasswordButton")}
           </button>
         </form>
       </section>
@@ -135,7 +137,7 @@ export default function ResetPasswordPage() {
           href="/login"
           className="font-medium text-primary hover:underline underline-offset-2"
         >
-          Quay lại trang đăng nhập
+          {t("auth.backToLogin")}
         </Link>
       </p>
     </main>

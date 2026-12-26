@@ -220,3 +220,51 @@ describe("image-compress helpers", () => {
     expect(result).toBe(pdfFile);
   });
 });
+
+
+describe("Upload Theory Generation — SUPPORTED_QUESTION_TYPES, Auto/Custom & Bloom", () => {
+  it("exports all supported schema question types and distinct Bloom descriptions", async () => {
+    const {
+      ALL_QUESTION_TYPES,
+      SUPPORTED_QUESTION_TYPES,
+      THEORY_BLOOM_DIFFICULTIES,
+      getBloomDifficultyDescription,
+    } = await import("@/types/quiz.schema");
+
+    expect(SUPPORTED_QUESTION_TYPES.map((t) => t.value)).toEqual(
+      ALL_QUESTION_TYPES,
+    );
+    for (const item of SUPPORTED_QUESTION_TYPES) {
+      expect(item.label.length).toBeGreaterThan(2);
+      expect(item.shortDescription.length).toBeGreaterThan(5);
+    }
+
+    expect(THEORY_BLOOM_DIFFICULTIES.map((d) => d.value)).toEqual([
+      "mixed",
+      "easy",
+      "medium",
+      "hard",
+    ]);
+    expect(getBloomDifficultyDescription("mixed")).toContain("30%");
+    expect(getBloomDifficultyDescription("easy")).toContain("khái niệm");
+    expect(getBloomDifficultyDescription("medium")).toContain("So sánh");
+    expect(getBloomDifficultyDescription("hard")).toContain("case study");
+  });
+
+  it("renders 2-column /upload layout with Auto/Custom count, SUPPORTED_QUESTION_TYPES, and Bloom descriptions", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const source = readFileSync(
+      resolve(process.cwd(), "src/app/upload/page.tsx"),
+      "utf-8",
+    );
+
+    expect(source).toContain("lg:grid-cols-[minmax(0,1fr)_380px]");
+    expect(source).toContain('t("upload.countAuto")');
+    expect(source).toContain('t("upload.countCustom")');
+    expect(source).toContain("SUPPORTED_QUESTION_TYPES");
+    expect(source).toContain("THEORY_BLOOM_DIFFICULTIES");
+    expect(source).toContain('t("upload.extractExamMode")');
+    expect(source).toContain('t("upload.generateTheoryMode")');
+  });
+});

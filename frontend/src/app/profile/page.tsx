@@ -2,12 +2,15 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { IconLogOut, IconRefresh, IconShield } from "@/components/ui/Icons";
 import { PasswordInput } from "@/components/ui/PasswordInput";
+import { ProfilePreferencesCard } from "@/components/PreferencesControls";
 import { useAuth } from "@/hooks/useAuth";
 import { useProfile } from "@/hooks/useProfile";
 
 export default function ProfilePage() {
+  const { t } = useTranslation();
   const router = useRouter();
   const {
     signOut,
@@ -57,10 +60,10 @@ export default function ProfilePage() {
         display_name: displayName,
         study_goal: studyGoal,
       });
-      setStatusMessage("Đã lưu thông tin hồ sơ.");
+      setStatusMessage(t("profile.saveSuccess"));
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Không thể cập nhật hồ sơ.",
+        err instanceof Error ? err.message : t("profile.saveError"),
       );
     }
   }
@@ -108,7 +111,7 @@ export default function ProfilePage() {
           <div className="h-5 w-36 animate-pulse rounded-lg bg-foreground/10" />
           <div className="h-10 w-full animate-pulse rounded-xl bg-foreground/5" />
           <div className="h-24 w-full animate-pulse rounded-xl bg-foreground/5" />
-          <p className="sr-only">Đang tải thông tin tài khoản và hạn mức sử dụng...</p>
+          <p className="sr-only">{t("profile.loadingSr")}</p>
         </div>
       </main>
     );
@@ -117,16 +120,16 @@ export default function ProfilePage() {
   if (isError) {
     return (
       <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        <h1 className="text-xl font-semibold text-foreground">Hồ sơ & Hạn mức</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("profile.title")}</h1>
         <div
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-5 space-y-3"
         >
           <p className="text-sm font-medium text-red-700">
-            Không thể tải thông tin hồ sơ
+            {t("profile.loadErrorTitle")}
           </p>
           <p className="text-sm text-red-700">
-            {error?.message ?? "Đã xảy ra lỗi không xác định."}
+            {error?.message ?? t("profile.unknownError")}
           </p>
           <button
             type="button"
@@ -134,7 +137,7 @@ export default function ProfilePage() {
             className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
             <IconRefresh className="size-4" />
-            Thử lại
+            {t("common.retry")}
           </button>
         </div>
       </main>
@@ -144,13 +147,13 @@ export default function ProfilePage() {
   if (!profile || !dailyQuota) {
     return (
       <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        <h1 className="text-xl font-semibold text-foreground">Hồ sơ & Hạn mức</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("profile.title")}</h1>
         <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-3">
           <p className="text-base font-medium text-foreground">
-            Chưa tìm thấy dữ liệu hồ sơ
+            {t("profile.emptyTitle")}
           </p>
           <p className="text-sm text-muted">
-            Tài khoản hiện tại chưa có bản ghi hồ sơ học tập.
+            {t("profile.emptyDesc")}
           </p>
           <button
             type="button"
@@ -158,7 +161,7 @@ export default function ProfilePage() {
             className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover"
           >
             <IconRefresh className="size-4" />
-            Tải lại
+            {t("profile.reload")}
           </button>
         </div>
       </main>
@@ -170,23 +173,23 @@ export default function ProfilePage() {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold text-foreground">Hồ sơ & Hạn mức</h1>
+            <h1 className="text-xl font-semibold text-foreground">{t("profile.title")}</h1>
             {isAdmin ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-0.5 text-xs font-semibold text-primary">
                 <IconShield className="size-3.5" />
-                Quản trị viên
+                {t("profile.roleAdmin")}
               </span>
             ) : (
               <span className="inline-flex items-center rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-700">
-                Học viên
+                {t("nav.roleLearner")}
               </span>
             )}
             <span className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-xs font-medium text-muted">
-              Đăng nhập: {authMethodLabel}
+              {t("profile.authMethodBadge", { method: authMethodLabel })}
             </span>
           </div>
           <p className="mt-1 text-sm text-muted">
-            {email ? `${email} · ` : ""}Quản lý thông tin cá nhân và theo dõi hạn mức bóc tách AI trong ngày.
+            {email ? `${email} · ` : ""}{t("profile.subtitle")}
           </p>
         </div>
         <button
@@ -196,7 +199,7 @@ export default function ProfilePage() {
           className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-rose-500/10 px-3.5 text-sm font-medium text-rose-700 transition-colors hover:bg-rose-500/15 disabled:opacity-60"
         >
           <IconLogOut className="size-4" />
-          {isAuthPending ? "Đang xử lý..." : "Đăng xuất"}
+          {isAuthPending ? t("profile.processing") : t("nav.signOut")}
         </button>
       </header>
 
@@ -206,12 +209,12 @@ export default function ProfilePage() {
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="daily-quota-heading" className="text-base font-semibold text-foreground">
-            Hạn mức sử dụng trong ngày
+            {t("profile.dailyQuotaHeading")}
           </h2>
           <span className="text-xs tabular-nums text-muted">
             {isAdmin || dailyQuota.isUnlimited
-              ? "Đặc quyền quản trị"
-              : `Chu kỳ ngày ${dailyQuota.quotaResetDate}`}
+              ? t("profile.adminPrivilege")
+              : t("profile.quotaCycle", { date: dailyQuota.quotaResetDate })}
           </span>
         </div>
 
@@ -219,14 +222,17 @@ export default function ProfilePage() {
           <div className="rounded-xl bg-primary-light/60 p-4 flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
               <p className="text-sm font-semibold text-primary">
-                Không giới hạn (Admin)
+                {t("nav.unlimitedAdmin")}
               </p>
               <p className="text-xs text-muted">
-                Tài khoản Quản trị viên được miễn giới hạn số tệp và số trang bóc tách mỗi ngày.
+                {t("profile.adminUnlimitedDesc")}
               </p>
             </div>
             <span className="text-xs tabular-nums text-muted">
-              Đã dùng hôm nay: {dailyQuota.filesUsed} tệp · {dailyQuota.pagesUsed} trang
+              {t("profile.adminUsedToday", {
+                files: dailyQuota.filesUsed,
+                pages: dailyQuota.pagesUsed,
+              })}
             </span>
           </div>
         ) : (
@@ -234,7 +240,7 @@ export default function ProfilePage() {
           <div className="rounded-xl bg-background p-4 space-y-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm font-medium text-foreground">
-                Tệp bóc tách hôm nay
+                {t("profile.filesTodayLabel")}
               </span>
               <span className="text-xs font-medium tabular-nums text-muted">
                 {dailyQuota.filesPercent}%
@@ -243,7 +249,7 @@ export default function ProfilePage() {
             <p className="text-2xl font-semibold tabular-nums text-foreground">
               {dailyQuota.filesUsed}{" "}
               <span className="text-sm font-normal text-muted">
-                / {dailyQuota.filesLimit} tệp
+                {t("profile.filesLimitUnit", { limit: dailyQuota.filesLimit })}
               </span>
             </p>
             <div
@@ -263,7 +269,7 @@ export default function ProfilePage() {
           <div className="rounded-xl bg-background p-4 space-y-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm font-medium text-foreground">
-                Trang tài liệu hôm nay
+                {t("profile.pagesTodayLabel")}
               </span>
               <span className="text-xs font-medium tabular-nums text-muted">
                 {dailyQuota.pagesPercent}%
@@ -272,7 +278,7 @@ export default function ProfilePage() {
             <p className="text-2xl font-semibold tabular-nums text-foreground">
               {dailyQuota.pagesUsed}{" "}
               <span className="text-sm font-normal text-muted">
-                / {dailyQuota.pagesLimit} trang
+                {t("profile.pagesLimitUnit", { limit: dailyQuota.pagesLimit })}
               </span>
             </p>
             <div
@@ -292,12 +298,14 @@ export default function ProfilePage() {
         )}
       </section>
 
+      <ProfilePreferencesCard />
+
       <section
         aria-labelledby="profile-form-heading"
         className="rounded-xl border border-border bg-surface p-5 space-y-5"
       >
         <h2 id="profile-form-heading" className="text-base font-semibold text-foreground">
-          Thông tin học tập
+          {t("profile.studyInfoHeading")}
         </h2>
 
         <form onSubmit={handleSave} className="space-y-4" noValidate>
@@ -306,7 +314,7 @@ export default function ProfilePage() {
               htmlFor="profile-display-name"
               className="block text-sm font-medium text-foreground"
             >
-              Tên hiển thị
+              {t("profile.displayNameLabel")}
             </label>
             <input
               id="profile-display-name"
@@ -324,7 +332,7 @@ export default function ProfilePage() {
               htmlFor="profile-study-goal"
               className="block text-sm font-medium text-foreground"
             >
-              Mục tiêu học tập
+              {t("profile.studyGoalLabel")}
             </label>
             <textarea
               id="profile-study-goal"
@@ -332,7 +340,7 @@ export default function ProfilePage() {
               rows={3}
               value={studyGoal}
               onChange={(event) => setStudyGoal(event.target.value)}
-              placeholder="Ví dụ: Ôn thi Giải tích cuối kỳ đạt 8.5+"
+              placeholder={t("profile.studyGoalPlaceholder")}
               className="w-full rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus"
             />
           </div>
@@ -360,18 +368,18 @@ export default function ProfilePage() {
             disabled={isUpdating}
             className="inline-flex h-11 md:h-10 cursor-pointer items-center justify-center rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isUpdating ? "Đang lưu..." : "Lưu thay đổi"}
+            {isUpdating ? t("profile.saving") : t("profile.saveChanges")}
           </button>
         </form>
       </section>
 
       {!canChangePassword ? (
         <section
-          aria-label="Bảo mật tài khoản Google"
+          aria-label={t("profile.googleSecurityAria")}
           className="rounded-xl border border-border bg-surface p-5"
         >
           <p className="text-sm text-muted">
-            Phiên hiện tại đang đăng nhập qua Google. Mật khẩu và bảo mật được quản lý bởi tài khoản Google của bạn.
+            {t("profile.googleSecurityNotice")}
           </p>
         </section>
       ) : (
@@ -381,10 +389,10 @@ export default function ProfilePage() {
         >
           <div className="space-y-1">
             <h2 id="change-password-heading" className="text-base font-semibold text-foreground">
-              Đổi mật khẩu
+              {t("profile.changePasswordHeading")}
             </h2>
             <p className="text-xs text-muted">
-              Cập nhật mật khẩu mới cho tài khoản (tối thiểu 8 ký tự gồm chữ cái và chữ số).
+              {t("profile.changePasswordDesc")}
             </p>
           </div>
 
@@ -394,14 +402,14 @@ export default function ProfilePage() {
               htmlFor="profile-new-password"
               className="block text-sm font-medium text-foreground"
             >
-              Mật khẩu mới
+              {t("profile.newPasswordLabel")}
             </label>
             <PasswordInput
               id="profile-new-password"
               name="password"
               autoComplete="new-password"
               required
-              placeholder="Nhập mật khẩu mới"
+              placeholder={t("profile.newPasswordPlaceholder")}
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               hasError={Boolean(passwordFieldErrors.password)}
@@ -419,14 +427,14 @@ export default function ProfilePage() {
               htmlFor="profile-confirm-password"
               className="block text-sm font-medium text-foreground"
             >
-              Xác nhận mật khẩu mới
+              {t("profile.confirmPasswordLabel")}
             </label>
             <PasswordInput
               id="profile-confirm-password"
               name="confirm_password"
               autoComplete="new-password"
               required
-              placeholder="Nhập lại mật khẩu mới"
+              placeholder={t("profile.confirmPasswordPlaceholder")}
               value={confirmNewPassword}
               onChange={(event) => setConfirmNewPassword(event.target.value)}
               hasError={Boolean(passwordFieldErrors.confirm_password)}
@@ -462,7 +470,7 @@ export default function ProfilePage() {
             disabled={isAuthPending}
             className="inline-flex h-11 md:h-10 cursor-pointer items-center justify-center rounded-xl border border-border-strong bg-surface px-5 text-sm font-medium text-foreground transition-colors hover:bg-button-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isAuthPending ? "Đang cập nhật..." : "Cập nhật mật khẩu"}
+            {isAuthPending ? t("profile.updatingPassword") : t("profile.updatePasswordButton")}
           </button>
         </form>
         </section>

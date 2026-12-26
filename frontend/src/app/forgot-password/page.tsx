@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { BrandLogoMark } from "@/components/ui/Icons";
 import { useAuth } from "@/hooks/useAuth";
 
 export default function ForgotPasswordPage() {
+  const { t } = useTranslation();
   const { sendPasswordResetEmail, isPending, error, clearError } = useAuth();
 
   const [email, setEmail] = useState("");
@@ -34,10 +36,8 @@ export default function ForgotPasswordPage() {
       <div className="flex flex-col items-center text-center space-y-3">
         <BrandLogoMark className="size-10" />
         <div className="space-y-1">
-          <h1 className="text-xl font-semibold text-foreground">Quên mật khẩu</h1>
-          <p className="text-sm text-muted">
-            Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.
-          </p>
+          <h1 className="text-xl font-semibold text-foreground">{t("auth.forgotTitle")}</h1>
+          <p className="text-sm text-muted">{t("auth.forgotSubtitle")}</p>
         </div>
       </div>
 
@@ -95,7 +95,7 @@ export default function ForgotPasswordPage() {
             disabled={isPending}
             className="h-11 w-full cursor-pointer rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isPending ? "Đang gửi email..." : "Gửi liên kết đặt lại mật khẩu"}
+            {isPending ? t("auth.sendingReset") : t("auth.sendResetButton")}
           </button>
         </form>
       </section>
@@ -105,7 +105,7 @@ export default function ForgotPasswordPage() {
           href="/login"
           className="font-medium text-primary hover:underline underline-offset-2"
         >
-          Quay lại trang đăng nhập
+          {t("auth.backToLogin")}
         </Link>
       </p>
     </main>

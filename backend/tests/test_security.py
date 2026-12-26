@@ -60,6 +60,9 @@ class _SecurityFakeQuery:
     def delete(self) -> _SecurityFakeQuery:
         return self
 
+    def update(self, *_args: Any, **_kwargs: Any) -> _SecurityFakeQuery:
+        return self
+
     def execute(self) -> SimpleNamespace:
         rows = self._db.setdefault(self._table, [])
         matched = [
@@ -297,11 +300,17 @@ def test_rate_limit_blocks_spam_on_explain_endpoint_with_429() -> None:
     try:
         client = TestClient(app)
         for _ in range(15):
-            r = client.post(f"/api/questions/{q_id}/explain")
+            r = client.post(
+                f"/api/questions/{q_id}/explain",
+                params={"force_refresh": "true"},
+            )
             assert r.status_code == 200
 
-        # 16th request within 60s -> 429 Too Many Requests
-        blocked = client.post(f"/api/questions/{q_id}/explain")
+        # 16th uncached AI request within 60s -> 429 Too Many Requests
+        blocked = client.post(
+            f"/api/questions/{q_id}/explain",
+            params={"force_refresh": "true"},
+        )
         assert blocked.status_code == 429
     finally:
         app.dependency_overrides.clear()

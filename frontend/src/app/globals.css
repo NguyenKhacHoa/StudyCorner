@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
  * StudyCorner Design System Tokens (ui-ux skill — Flat / Clean / Education Blue)
@@ -59,6 +60,60 @@
   --neutral: #52525c;
 
   --radius: 0.75rem;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --primary-foreground: #ffffff;
+  --primary-light: rgb(59 130 246 / 0.16);
+
+  --background: #020617;
+  --surface: #0f172a;
+  --surface-overlay: #1e293b;
+  --surface-hover: #1e293b;
+  --foreground: #f1f5f9;
+  --muted: #94a3b8;
+
+  --border: #1e293b;
+  --border-strong: #334155;
+  --tab-rail: color-mix(in srgb, var(--foreground) 14%, transparent);
+
+  --item-hover: #1e293b;
+  --secondary: #1e293b;
+  --secondary-hover: #334155;
+  --tab-selected: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --background-hover: #1e293b;
+
+  --button-hover-surface: #1e293b;
+  --button-hover-page: #1e293b;
+  --button-hover: var(--button-hover-page);
+
+  --ring-focus: rgb(59 130 246 / 0.28);
+  --border-focus: var(--primary);
+
+  --elevation-popover: 0 10px 20px -3px rgb(0 0 0 / 0.45);
+  --elevation-modal: 0 20px 30px -5px rgb(0 0 0 / 0.6);
+
+  --danger: #fb7185;
+  --danger-bg: rgb(244 63 94 / 0.16);
+  --danger-bg-hover: rgb(244 63 94 / 0.24);
+
+  --error: #f87171;
+  --error-ring: rgb(248 113 113 / 0.2);
+  --error-text: #fca5a5;
+  --error-bg: rgb(127 29 29 / 0.35);
+  --error-border: rgb(185 28 28 / 0.5);
+  --error-strong: #fecaca;
+
+  --success-bg: rgb(6 78 59 / 0.35);
+  --success: #34d399;
+  --warning-bg: rgb(120 53 15 / 0.35);
+  --warning: #fbbf24;
+  --neutral-bg: #1e293b;
+  --neutral: #cbd5e1;
 }
 
 @theme inline {

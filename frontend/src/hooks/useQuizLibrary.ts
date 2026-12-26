@@ -56,12 +56,41 @@ export type PublicQuizzesList = z.infer<typeof PublicQuizzesListSchema>;
 export const UpdateQuizVisibilityResponseSchema = z.object({
   id: z.string().uuid(),
   is_public: z.boolean(),
+  visibility: z.enum(["private", "unlisted", "public"]).optional(),
+  share_code: z.string().nullable().optional().default(null),
   published_at: z.string().nullable().optional().default(null),
   author_name: z.string().nullable().optional().default(null),
 });
 export type UpdateQuizVisibilityResponse = z.infer<
   typeof UpdateQuizVisibilityResponseSchema
 >;
+
+export const JoinQuizResponseSchema = z.object({
+  quiz_id: z.string().uuid(),
+  title: z.string(),
+  visibility: z.enum(["private", "unlisted", "public"]),
+  already_had_access: z.boolean().optional().default(false),
+});
+export type JoinQuizResponse = z.infer<typeof JoinQuizResponseSchema>;
+
+export const MixQuizResponseSchema = z.object({
+  quiz_id: z.string().uuid(),
+  title: z.string(),
+  total_questions: z.number().int().min(1),
+});
+export type MixQuizResponse = z.infer<typeof MixQuizResponseSchema>;
+
+export interface MixQuizSourceInput {
+  quiz_id: string;
+  count: number;
+}
+
+export interface MixQuizRequestInput {
+  title: string;
+  sources: MixQuizSourceInput[];
+  question_types?: string[];
+  save_as_quiz?: boolean;
+}
 
 export interface QuizLibraryItem {
   id: string;
@@ -259,6 +288,76 @@ export function useQuizLibrary() {
     },
   });
 
+  const joinByCodeMutation = useMutation<JoinQuizResponse, Error, string>({
+    mutationFn: async (rawCode) => {
+      const normalized = rawCode.trim().toUpperCase();
+      if (normalized.length < 4) {
+        throw new Error("Vui lòng nhập mã bộ đề hợp lệ (tối thiểu 4 ký tự).");
+      }
+      const { response, payload } = await fetchWithSupabaseAuth(
+        supabase,
+        "/api/quizzes/join",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ share_code: normalized }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(
+          parseApiErrorMessage(payload, "Không tìm thấy bộ đề với mã này."),
+        );
+      }
+      const parsed = JoinQuizResponseSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new Error("Phản hồi tham gia bộ đề không hợp lệ.");
+      }
+      return parsed.data;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: QUIZ_LIBRARY_QUERY_KEY });
+    },
+  });
+
+  const mixQuizzesMutation = useMutation<
+    MixQuizResponse,
+    Error,
+    MixQuizRequestInput
+  >({
+    mutationFn: async (input) => {
+      const { response, payload } = await fetchWithSupabaseAuth(
+        supabase,
+        "/api/quizzes/mix",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: input.title.trim(),
+            sources: input.sources,
+            question_types:
+              input.question_types && input.question_types.length > 0
+                ? input.question_types
+                : undefined,
+            save_as_quiz: input.save_as_quiz ?? true,
+          }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(
+          parseApiErrorMessage(payload, "Không thể trộn đề thi từ các bộ đề đã chọn."),
+        );
+      }
+      const parsed = MixQuizResponseSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new Error("Phản hồi trộn đề thi không hợp lệ.");
+      }
+      return parsed.data;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: QUIZ_LIBRARY_QUERY_KEY });
+    },
+  });
+
   const allQuizzes = libraryQuery.data ?? [];
 
   const availableSubjects = useMemo(() => {
@@ -332,5 +431,13 @@ export function useQuizLibrary() {
     deleteQuiz: deleteMutation.mutateAsync,
     isDeleting: deleteMutation.isPending,
     deleteError: deleteMutation.error,
+
+    joinByCode: joinByCodeMutation.mutateAsync,
+    isJoiningByCode: joinByCodeMutation.isPending,
+    joinByCodeError: joinByCodeMutation.error,
+
+    mixQuizzes: mixQuizzesMutation.mutateAsync,
+    isMixing: mixQuizzesMutation.isPending,
+    mixError: mixQuizzesMutation.error,
   };
 }

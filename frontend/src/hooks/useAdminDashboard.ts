@@ -7,6 +7,7 @@ import { parseApiErrorMessage } from "@/lib/extraction-utils";
 import { sanitizePostgrestSearch } from "@/lib/sanitize";
 import { createClient } from "@/lib/supabase/client";
 import {
+  AdminAnalyticsSchema,
   AdminCleanupSummarySchema,
   AdminDeleteQuizResponseSchema,
   AdminJobItemSchema,
@@ -17,6 +18,8 @@ import {
   AdminUpdateUserInputSchema,
   AdminUserItemSchema,
   AdminUsersListSchema,
+  SystemCleanupReportSchema,
+  type AdminAnalytics,
   type AdminCleanupSummary,
   type AdminDeleteQuizResponse,
   type AdminJobItem,
@@ -27,11 +30,12 @@ import {
   type AdminUpdateUserInput,
   type AdminUserItem,
   type AdminUsersList,
+  type SystemCleanupReport,
 } from "@/types/admin.schema";
 import type { UserRole } from "@/types/auth.schema";
 import type { ExtractionStatus } from "@/types/quiz.schema";
 
-export type AdminTab = "overview" | "users" | "jobs" | "quizzes";
+export type AdminTab = "overview" | "users_quizzes" | "cleanup";
 export type AdminJobStatusFilter = "all" | ExtractionStatus;
 export type AdminUserRoleFilter = "all" | UserRole;
 
@@ -73,6 +77,27 @@ export function useAdminDashboard(enabled: boolean = true) {
     },
   });
 
+  const analyticsQuery = useQuery<AdminAnalytics, Error>({
+    queryKey: ["studycorner", "admin", "analytics"],
+    enabled: enabled && activeTab === "overview",
+    queryFn: async () => {
+      const { response: resp, payload } = await fetchWithSupabaseAuth(
+        supabase,
+        "/api/admin/analytics",
+      );
+      if (!resp.ok) {
+        throw new Error(
+          parseApiErrorMessage(payload, "Không thể tải thống kê AI nâng cao."),
+        );
+      }
+      const parsed = AdminAnalyticsSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new Error("Dữ liệu thống kê AI không khớp schema chuẩn.");
+      }
+      return parsed.data;
+    },
+  });
+
   const usersQuery = useQuery<AdminUsersList, Error>({
     queryKey: [
       "studycorner",
@@ -82,7 +107,7 @@ export function useAdminDashboard(enabled: boolean = true) {
       userSearch,
       userRoleFilter,
     ],
-    enabled: enabled && activeTab === "users",
+    enabled: enabled && activeTab === "users_quizzes",
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(userPage),
@@ -114,7 +139,7 @@ export function useAdminDashboard(enabled: boolean = true) {
 
   const jobsQuery = useQuery<AdminJobsList, Error>({
     queryKey: ["studycorner", "admin", "jobs", jobPage, jobStatusFilter],
-    enabled: enabled && activeTab === "jobs",
+    enabled: enabled && activeTab === "cleanup",
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(jobPage),
@@ -142,7 +167,7 @@ export function useAdminDashboard(enabled: boolean = true) {
 
   const quizzesQuery = useQuery<AdminQuizzesList, Error>({
     queryKey: ["studycorner", "admin", "quizzes", quizPage, quizSearch],
-    enabled: enabled && activeTab === "quizzes",
+    enabled: enabled && activeTab === "users_quizzes",
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(quizPage),
@@ -335,6 +360,71 @@ export function useAdminDashboard(enabled: boolean = true) {
     },
   });
 
+  const previewSystemCleanupMutation = useMutation<
+    SystemCleanupReport,
+    Error,
+    { attemptsOlderThanDays?: number; jobsOlderThanDays?: number } | undefined
+  >({
+    mutationFn: async (opts) => {
+      const params = new URLSearchParams({
+        attempts_older_than_days: String(opts?.attemptsOlderThanDays ?? 30),
+        jobs_older_than_days: String(opts?.jobsOlderThanDays ?? 14),
+      });
+      const { response: resp, payload } = await fetchWithSupabaseAuth(
+        supabase,
+        `/api/admin/cleanup/preview?${params.toString()}`,
+      );
+      if (!resp.ok) {
+        throw new Error(
+          parseApiErrorMessage(payload, "Không thể quét dữ liệu rác hệ thống."),
+        );
+      }
+      const parsed = SystemCleanupReportSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new Error("Phản hồi quét dữ liệu rác không khớp schema chuẩn.");
+      }
+      return parsed.data;
+    },
+  });
+
+  const runSystemCleanupMutation = useMutation<
+    SystemCleanupReport,
+    Error,
+    { attemptsOlderThanDays?: number; jobsOlderThanDays?: number } | undefined
+  >({
+    mutationFn: async (opts) => {
+      const { response: resp, payload } = await fetchWithSupabaseAuth(
+        supabase,
+        "/api/admin/cleanup/run",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            attempts_older_than_days: opts?.attemptsOlderThanDays ?? 30,
+            jobs_older_than_days: opts?.jobsOlderThanDays ?? 14,
+          }),
+        },
+      );
+      if (!resp.ok) {
+        throw new Error(
+          parseApiErrorMessage(payload, "Không thể thực thi dọn dẹp hệ thống."),
+        );
+      }
+      const parsed = SystemCleanupReportSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new Error("Phản hồi dọn dẹp hệ thống không khớp schema chuẩn.");
+      }
+      return parsed.data;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["studycorner", "admin", "jobs"] }),
+        queryClient.invalidateQueries({ queryKey: ["studycorner", "admin", "overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["studycorner", "admin", "analytics"] }),
+      ]);
+    },
+  });
+
   return {
     activeTab,
     setActiveTab,
@@ -344,6 +434,12 @@ export function useAdminDashboard(enabled: boolean = true) {
     isOverviewError: overviewQuery.isError,
     overviewError: overviewQuery.error,
     refetchOverview: overviewQuery.refetch,
+
+    analytics: analyticsQuery.data ?? null,
+    isAnalyticsLoading: analyticsQuery.isLoading,
+    isAnalyticsError: analyticsQuery.isError,
+    analyticsError: analyticsQuery.error,
+    refetchAnalytics: analyticsQuery.refetch,
 
     usersData: usersQuery.data ?? null,
     isUsersLoading: usersQuery.isLoading,
@@ -409,5 +505,15 @@ export function useAdminDashboard(enabled: boolean = true) {
     unpublishQuiz: unpublishQuizMutation.mutateAsync,
     isUnpublishingQuiz: unpublishQuizMutation.isPending,
     unpublishQuizError: unpublishQuizMutation.error,
+
+    previewSystemCleanup: previewSystemCleanupMutation.mutateAsync,
+    isPreviewingSystemCleanup: previewSystemCleanupMutation.isPending,
+    systemCleanupPreview: previewSystemCleanupMutation.data ?? null,
+    systemCleanupPreviewError: previewSystemCleanupMutation.error,
+
+    runSystemCleanup: runSystemCleanupMutation.mutateAsync,
+    isRunningSystemCleanup: runSystemCleanupMutation.isPending,
+    systemCleanupResult: runSystemCleanupMutation.data ?? null,
+    systemCleanupRunError: runSystemCleanupMutation.error,
   };
 }

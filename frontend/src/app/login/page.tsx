@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { BrandLogoMark, GoogleLogoIcon } from "@/components/ui/Icons";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { useAuth } from "@/hooks/useAuth";
 
 function LoginFormContent() {
+  const { t } = useTranslation();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { signIn, signInWithGoogle, isPending, error, clearError } = useAuth();
@@ -43,10 +45,10 @@ function LoginFormContent() {
         <BrandLogoMark className="size-10" />
         <div className="space-y-1">
           <h1 className="text-xl font-semibold text-foreground">
-            Đăng nhập StudyCorner
+            {t("auth.loginTitle")}
           </h1>
           <p className="text-sm text-muted">
-            Nhập email và mật khẩu để tiếp tục ôn tập.
+            {t("auth.loginSubtitle")}
           </p>
         </div>
       </div>
@@ -62,21 +64,21 @@ function LoginFormContent() {
           className="flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover disabled:cursor-not-allowed disabled:opacity-60"
         >
           <GoogleLogoIcon className="size-4" />
-          Tiếp tục với Google
+          {t("auth.continueGoogle")}
         </button>
 
         <div className="relative flex items-center">
           <div className="flex-1 border-t border-border-strong" />
-          <span className="px-3 text-xs text-muted">hoặc đăng nhập bằng email</span>
+          <span className="px-3 text-xs text-muted">{t("auth.orLoginEmail")}</span>
           <div className="flex-1 border-t border-border-strong" />
         </div>
 
         {callbackError && !error ? (
           <div
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+            className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
           >
-            Đăng nhập qua Google thất bại. Vui lòng thử lại.
+            {t("auth.googleFailed")}
           </div>
         ) : null}
 
@@ -116,13 +118,13 @@ function LoginFormContent() {
                 htmlFor="login-password"
                 className="block text-sm font-medium text-foreground"
               >
-                Mật khẩu
+                {t("auth.password")}
               </label>
               <Link
                 href="/forgot-password"
                 className="text-xs font-medium text-primary hover:underline underline-offset-2"
               >
-                Quên mật khẩu?
+                {t("auth.forgotPasswordLink")}
               </Link>
             </div>
             <PasswordInput
@@ -156,18 +158,18 @@ function LoginFormContent() {
             disabled={isPending}
             className="h-11 w-full cursor-pointer rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isPending ? "Đang đăng nhập..." : "Đăng nhập"}
+            {isPending ? t("auth.loggingIn") : t("auth.loginButton")}
           </button>
         </form>
       </section>
 
       <p className="text-center text-sm text-muted">
-        Chưa có tài khoản?{" "}
+        {t("auth.noAccount")}{" "}
         <Link
           href="/register"
           className="font-medium text-primary hover:underline underline-offset-2"
         >
-          Đăng ký ngay
+          {t("auth.registerNow")}
         </Link>
       </p>
     </main>
@@ -175,11 +177,12 @@ function LoginFormContent() {
 }
 
 export default function LoginPage() {
+  const { t } = useTranslation();
   return (
     <Suspense
       fallback={
         <main className="mx-auto w-full max-w-md rounded-2xl border border-border bg-surface p-6 text-center text-sm text-muted">
-          Đang tải trang đăng nhập...
+          {t("common.loading")}
         </main>
       }
     >

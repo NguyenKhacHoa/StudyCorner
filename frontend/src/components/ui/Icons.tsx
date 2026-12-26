@@ -270,6 +270,51 @@ export function IconMessageSquare(props: IconProps) {
   );
 }
 
+export function IconHome(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <polyline points="9 22 9 12 15 12 15 22" />
+    </BaseIcon>
+  );
+}
+
+export function IconMoreHorizontal(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function IconShare(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+      <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+    </BaseIcon>
+  );
+}
+
+export function IconStar({
+  filled = false,
+  ...props
+}: IconProps & { filled?: boolean }) {
+  return (
+    <BaseIcon {...props}>
+      <polygon
+        points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+        fill={filled ? "currentColor" : "none"}
+      />
+    </BaseIcon>
+  );
+}
+
 export function GoogleLogoIcon({ className = "size-4 shrink-0" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>

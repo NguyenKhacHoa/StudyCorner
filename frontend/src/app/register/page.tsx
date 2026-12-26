@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { BrandLogoMark, GoogleLogoIcon } from "@/components/ui/Icons";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { useAuth } from "@/hooks/useAuth";
 
 export default function RegisterPage() {
+  const { t } = useTranslation();
   const { signUp, signInWithGoogle, isPending, error, clearError } = useAuth();
 
   const [displayName, setDisplayName] = useState("");
@@ -45,10 +47,10 @@ export default function RegisterPage() {
         <BrandLogoMark className="size-10" />
         <div className="space-y-1">
           <h1 className="text-xl font-semibold text-foreground">
-            Tạo tài khoản StudyCorner
+            {t("auth.registerTitle")}
           </h1>
           <p className="text-sm text-muted">
-            Lưu trữ bộ đề, theo dõi tiến độ và luyện thi mỗi ngày.
+            {t("auth.registerSubtitle")}
           </p>
         </div>
       </div>
@@ -61,12 +63,12 @@ export default function RegisterPage() {
           className="flex h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-button-hover disabled:cursor-not-allowed disabled:opacity-60"
         >
           <GoogleLogoIcon className="size-4" />
-          Tiếp tục với Google
+          {t("auth.continueGoogle")}
         </button>
 
         <div className="relative flex items-center">
           <div className="flex-1 border-t border-border-strong" />
-          <span className="px-3 text-xs text-muted">hoặc đăng ký bằng email</span>
+          <span className="px-3 text-xs text-muted">{t("auth.orRegisterEmail")}</span>
           <div className="flex-1 border-t border-border-strong" />
         </div>
 
@@ -76,7 +78,7 @@ export default function RegisterPage() {
               htmlFor="register-name"
               className="block text-sm font-medium text-foreground"
             >
-              Tên hiển thị
+              {t("auth.displayName")}
             </label>
             <input
               id="register-name"
@@ -84,7 +86,7 @@ export default function RegisterPage() {
               type="text"
               autoComplete="name"
               required
-              placeholder="Nguyễn Văn An"
+              placeholder={t("auth.displayNamePlaceholder")}
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
               className={`h-11 w-full rounded-xl border bg-surface px-3.5 text-sm text-foreground placeholder:text-muted outline-hidden transition-colors focus:ring-2 ${
@@ -134,14 +136,14 @@ export default function RegisterPage() {
               htmlFor="register-password"
               className="block text-sm font-medium text-foreground"
             >
-              Mật khẩu
+              {t("auth.password")}
             </label>
             <PasswordInput
               id="register-password"
               name="password"
               autoComplete="new-password"
               required
-              placeholder="Tối thiểu 8 ký tự gồm chữ và số"
+              placeholder={t("auth.passwordRequirement")}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               hasError={Boolean(fieldErrors.password)}
@@ -158,14 +160,14 @@ export default function RegisterPage() {
               htmlFor="register-confirm-password"
               className="block text-sm font-medium text-foreground"
             >
-              Xác nhận mật khẩu
+              {t("auth.confirmPassword")}
             </label>
             <PasswordInput
               id="register-confirm-password"
               name="confirm_password"
               autoComplete="new-password"
               required
-              placeholder="Nhập lại mật khẩu"
+              placeholder={t("auth.confirmPasswordPlaceholder")}
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               hasError={Boolean(fieldErrors.confirm_password)}
@@ -200,18 +202,18 @@ export default function RegisterPage() {
             disabled={isPending}
             className="h-11 w-full cursor-pointer rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isPending ? "Đang tạo tài khoản..." : "Đăng ký"}
+            {isPending ? t("auth.registering") : t("auth.registerButton")}
           </button>
         </form>
       </section>
 
       <p className="text-center text-sm text-muted">
-        Đã có tài khoản?{" "}
+        {t("auth.hasAccount")}{" "}
         <Link
           href="/login"
           className="font-medium text-primary hover:underline underline-offset-2"
         >
-          Đăng nhập
+          {t("auth.loginButton")}
         </Link>
       </p>
     </main>

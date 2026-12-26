@@ -63,15 +63,145 @@ export type QuestionCompletionStatus = "complete" | "partial" | "unanswered";
 export interface QuestionCompletionState {
   status: QuestionCompletionStatus;
   missingSubLabels: string[];
+  isUnsaved?: boolean;
+}
+
+const OPTION_PREFIX_RE = /^\s*[A-Za-z]\s*[.):-]\s*/;
+
+/**
+ * Loại bỏ tiền tố nhãn cũ ở đầu nội dung đáp án như "A. ", "B) ", "c: ", "D - ".
+ */
+export function stripOptionPrefix(text: string): string {
+  return text.replace(OPTION_PREFIX_RE, "").trimStart();
+}
+
+/**
+ * Bộ sinh số ngẫu nhiên giả định (deterministic Mulberry32) từ chuỗi seed
+ * để xáo trộn đáp án ổn định theo (attempt_id + question_id), F5 không bị xáo lại.
+ */
+export function createSeededRng(seed: string): () => number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let state = h >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface DisplayOption {
+  id: string;
+  original_label: string;
+  display_label: string;
+  content: string;
+}
+
+/**
+ * Chuẩn hóa danh sách đáp án hiển thị:
+ * - Tách sạch nhãn cũ ở đầu nội dung bằng `stripOptionPrefix`.
+ * - Nếu bật `shuffle`, xáo trộn theo `seed` ổn định (`attempt_id + question_id`).
+ * - Luôn gán `display_label` cố định A, B, C, D... theo thứ tự hiển thị từ trên xuống,
+ *   nhưng giữ nguyên `id` (original_key) để gửi lên Backend chấm điểm.
+ */
+export function formatDisplayOptions(
+  options: readonly QuestionOption[],
+  config?: { shuffle?: boolean; seed?: string },
+): DisplayOption[] {
+  const base = [...options];
+  const ordered =
+    config?.shuffle && base.length >= 2
+      ? shuffleArray(
+          base,
+          config.seed ? createSeededRng(config.seed) : Math.random,
+        )
+      : base;
+
+  return ordered.map((opt, idx) => ({
+    id: opt.id,
+    original_label: opt.label,
+    display_label: String.fromCharCode(65 + idx),
+    content: stripOptionPrefix(opt.content),
+  }));
+}
+
+export function isTextBasedQuestionType(type: QuestionType): boolean {
+  return type === "short_answer" || type === "long_answer";
+}
+
+function areAnswerArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  const left = (a ?? []).map((x) => x.trim()).filter((x) => x.length > 0);
+  const right = (b ?? []).map((x) => x.trim()).filter((x) => x.length > 0);
+  if (left.length !== right.length) {
+    return false;
+  }
+  return left.every((val, idx) => val === right[idx]);
+}
+
+export function isQuestionAnswerDirty(
+  question: PlayableQuestion | null,
+  currentAnswers: readonly string[] | undefined,
+  savedAnswersMap: Record<string, string[]> | undefined,
+): boolean {
+  if (!question || !isTextBasedQuestionType(question.question_type)) {
+    return false;
+  }
+  const hasAnyText = (currentAnswers ?? []).some((e) => e.trim().length > 0);
+  if (!hasAnyText) {
+    return false;
+  }
+  if (!savedAnswersMap) {
+    return false;
+  }
+  const saved = savedAnswersMap[question.id];
+  return !areAnswerArraysEqual(currentAnswers, saved);
+}
+
+export function isQuestionAnswerSaved(
+  question: PlayableQuestion | null,
+  currentAnswers: readonly string[] | undefined,
+  savedAnswersMap: Record<string, string[]> | undefined,
+): boolean {
+  if (!question || !isTextBasedQuestionType(question.question_type)) {
+    return false;
+  }
+  const hasAnyText = (currentAnswers ?? []).some((e) => e.trim().length > 0);
+  if (!hasAnyText || !savedAnswersMap) {
+    return false;
+  }
+  const saved = savedAnswersMap[question.id];
+  if (!saved || !saved.some((e) => e.trim().length > 0)) {
+    return false;
+  }
+  return areAnswerArraysEqual(currentAnswers, saved);
 }
 
 export function getQuestionCompletionState(
   question: PlayableQuestion,
   selectedAnswers: readonly string[] | undefined,
+  savedAnswersMap?: Record<string, string[]>,
 ): QuestionCompletionState {
   const answers = selectedAnswers ?? [];
   const subQuestions = question.sub_questions ?? [];
 
+  // Trắc nghiệm: CHỈ có 2 trạng thái (Chưa làm | Đã làm đủ), không bao giờ có "Đang làm dở"
+  if (!isTextBasedQuestionType(question.question_type)) {
+    const hasNonEmpty = answers.some((entry) => entry.trim().length > 0);
+    return {
+      status: hasNonEmpty ? "complete" : "unanswered",
+      missingSubLabels: [],
+      isUnsaved: false,
+    };
+  }
+
+  // Tự luận dài có ý con a, b, c, d
   if (question.question_type === "long_answer" && subQuestions.length > 0) {
     const missingSubLabels: string[] = [];
     let filledCount = 0;
@@ -83,24 +213,48 @@ export function getQuestionCompletionState(
         missingSubLabels.push(sq.label);
       }
     }
-    if (filledCount === subQuestions.length) {
-      return { status: "complete", missingSubLabels: [] };
-    }
     if (filledCount === 0) {
-      return { status: "unanswered", missingSubLabels };
+      return savedAnswersMap
+        ? { status: "unanswered", missingSubLabels, isUnsaved: false }
+        : { status: "unanswered", missingSubLabels };
     }
-    return { status: "partial", missingSubLabels };
+    if (filledCount < subQuestions.length) {
+      return savedAnswersMap
+        ? { status: "partial", missingSubLabels, isUnsaved: true }
+        : { status: "partial", missingSubLabels };
+    }
+    if (savedAnswersMap) {
+      const isSaved = areAnswerArraysEqual(answers, savedAnswersMap[question.id]);
+      return {
+        status: isSaved ? "complete" : "partial",
+        missingSubLabels: [],
+        isUnsaved: !isSaved,
+      };
+    }
+    return { status: "complete", missingSubLabels: [] };
   }
 
+  // Trả lời ngắn hoặc Tự luận dài không có ý con
   const hasNonEmpty = answers.some((entry) => entry.trim().length > 0);
-  return {
-    status: hasNonEmpty ? "complete" : "unanswered",
-    missingSubLabels: [],
-  };
+  if (!hasNonEmpty) {
+    return savedAnswersMap
+      ? { status: "unanswered", missingSubLabels: [], isUnsaved: false }
+      : { status: "unanswered", missingSubLabels: [] };
+  }
+  if (savedAnswersMap) {
+    const isSaved = areAnswerArraysEqual(answers, savedAnswersMap[question.id]);
+    return {
+      status: isSaved ? "complete" : "partial",
+      missingSubLabels: [],
+      isUnsaved: !isSaved,
+    };
+  }
+  return { status: "complete", missingSubLabels: [] };
 }
 
 export interface IncompleteQuestionsSummary {
   unansweredQuestionIndices: number[];
+  unsavedQuestionIndices: number[];
   incompleteSubQuestions: Record<number, string[]>;
   completeCount: number;
   partialCount: number;
@@ -109,20 +263,25 @@ export interface IncompleteQuestionsSummary {
 export function computeIncompleteQuestions(
   questions: readonly PlayableQuestion[],
   answers: Record<string, string[]>,
+  savedAnswersMap?: Record<string, string[]>,
 ): IncompleteQuestionsSummary {
   const unansweredQuestionIndices: number[] = [];
+  const unsavedQuestionIndices: number[] = [];
   const incompleteSubQuestions: Record<number, string[]> = {};
   let completeCount = 0;
   let partialCount = 0;
 
   questions.forEach((q, idx) => {
-    const state = getQuestionCompletionState(q, answers[q.id]);
+    const state = getQuestionCompletionState(q, answers[q.id], savedAnswersMap);
     if (state.status === "complete") {
       completeCount += 1;
     } else {
       unansweredQuestionIndices.push(idx);
       if (state.status === "partial") {
         partialCount += 1;
+        if (state.isUnsaved) {
+          unsavedQuestionIndices.push(idx);
+        }
       }
       if (state.missingSubLabels.length > 0) {
         incompleteSubQuestions[idx] = state.missingSubLabels;
@@ -132,10 +291,90 @@ export function computeIncompleteQuestions(
 
   return {
     unansweredQuestionIndices,
+    unsavedQuestionIndices,
     incompleteSubQuestions,
     completeCount,
     partialCount,
   };
+}
+
+export type StudyShortcutAction =
+  | { type: "none" }
+  | { type: "blur_input" }
+  | { type: "prev_question" }
+  | { type: "next_question" }
+  | { type: "save_and_check" }
+  | { type: "toggle_flag" }
+  | { type: "select_option"; optionIndex: number };
+
+export interface ShortcutEventLike {
+  key: string;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}
+
+export function resolveStudyKeyboardShortcut(
+  event: ShortcutEventLike,
+  context: {
+    isTypingInInput: boolean;
+    isOptionBasedQuestion: boolean;
+    optionCount: number;
+  },
+): StudyShortcutAction {
+  const key = event.key;
+  const ctrlOrMeta = Boolean(event.ctrlKey || event.metaKey);
+  const alt = Boolean(event.altKey);
+
+  // Esc: thoát focus khỏi ô input/textarea
+  if (key === "Escape" && context.isTypingInInput) {
+    return { type: "blur_input" };
+  }
+
+  // Ctrl/Cmd + Enter: lưu câu trả lời (và chấm ngay ở Practice Mode)
+  if (ctrlOrMeta && key === "Enter") {
+    return { type: "save_and_check" };
+  }
+
+  // Alt + Left / Right: chuyển câu mọi lúc kể cả khi đang gõ
+  if (alt && key === "ArrowLeft") {
+    return { type: "prev_question" };
+  }
+  if (alt && key === "ArrowRight") {
+    return { type: "next_question" };
+  }
+
+  // Các phím dưới đây KHÔNG hoạt động khi đang focus trong input/textarea
+  if (context.isTypingInInput || ctrlOrMeta || alt) {
+    return { type: "none" };
+  }
+
+  if (key === "ArrowLeft") {
+    return { type: "prev_question" };
+  }
+  if (key === "ArrowRight") {
+    return { type: "next_question" };
+  }
+  if (key.toLowerCase() === "f") {
+    return { type: "toggle_flag" };
+  }
+
+  // 1-4 hoặc A-D: chọn nhanh đáp án trắc nghiệm theo thứ tự hiển thị
+  if (context.isOptionBasedQuestion && context.optionCount > 0) {
+    const lower = key.toLowerCase();
+    let idx = -1;
+    if (lower >= "1" && lower <= "9") {
+      idx = Number.parseInt(lower, 10) - 1;
+    } else if (lower >= "a" && lower <= "f") {
+      idx = lower.charCodeAt(0) - 97;
+    }
+    if (idx >= 0 && idx < context.optionCount) {
+      return { type: "select_option", optionIndex: idx };
+    }
+  }
+
+  return { type: "none" };
 }
 
 export const StartQuizResponseSchema = z.object({
@@ -205,6 +444,7 @@ export const AutosaveStateSchema = z.object({
   started_at: z.string().datetime({ offset: true }),
   questions: z.array(PlayableQuestionSchema),
   answers: z.record(z.string(), z.array(z.string())),
+  saved_answers: z.record(z.string(), z.array(z.string())).optional(),
   flagged_ids: z.array(z.string()),
   current_index: z.number().int().min(0),
   saved_at: z.string().datetime({ offset: true }),
@@ -407,7 +647,13 @@ export function prepareSessionQuestions(
       ) {
         return q;
       }
-      const shuffledOpts: QuestionOption[] = shuffleArray(q.options, rng);
+      const shuffledOpts: QuestionOption[] = shuffleArray(q.options, rng).map(
+        (opt, idx) => ({
+          ...opt,
+          label: String.fromCharCode(65 + idx),
+          content: stripOptionPrefix(opt.content),
+        }),
+      );
       return { ...q, options: shuffledOpts };
     });
   }

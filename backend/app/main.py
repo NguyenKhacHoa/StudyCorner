@@ -6,8 +6,16 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.routers.admin import router as admin_router
+from app.routers.analytics import router as analytics_router
+from app.routers.annotations import router as annotations_router
+from app.routers.battles import router as battles_router
 from app.routers.extraction import router as extraction_router
+from app.routers.flashcards import router as flashcards_router
+from app.routers.focus import router as focus_router
+from app.routers.mnemonics import router as mnemonics_router
 from app.routers.quiz_actions import router as quiz_actions_router
+from app.routers.quiz_sharing_and_tools import router as sharing_tools_router
+from app.routers.sync import router as sync_router
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +50,15 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 
 app.include_router(extraction_router)
+app.include_router(sharing_tools_router)
 app.include_router(quiz_actions_router)
+app.include_router(flashcards_router)
+app.include_router(annotations_router)
+app.include_router(analytics_router)
+app.include_router(battles_router)
+app.include_router(mnemonics_router)
+app.include_router(focus_router)
+app.include_router(sync_router)
 app.include_router(admin_router)
 
 

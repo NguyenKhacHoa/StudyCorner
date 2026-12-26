@@ -11,6 +11,7 @@ from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import settings
+from app.services.ai_usage_logger import AiUsageAction, log_ai_usage
 from app.schemas.quiz import (
     ConfidenceLevel,
     ExtractionResultSchema,
@@ -106,6 +107,23 @@ EXTRACTION_SYSTEM_INSTRUCTION = (
     "6. Nếu tài liệu không có đáp án rõ ràng, đặt correct_answers = [], confidence_level = 'low', "
     "needs_review = true và ghi rõ review_reason.\n"
     "7. Không bịa thêm trường ngoài schema."
+)
+
+THEORY_GENERATION_SYSTEM_INSTRUCTION = (
+    "Bạn là giảng viên và chuyên gia biên soạn câu hỏi ôn tập cho hệ thống StudyCorner.\n"
+    "Đầu vào là tài liệu LÝ THUYẾT (slide bài giảng, giáo trình, ghi chú học tập ở dạng văn bản hoặc hình ảnh).\n"
+    "Nhiệm vụ của bạn là ĐỌC HIỂU nội dung lý thuyết và TỰ SINH bộ câu hỏi luyện tập chất lượng cao "
+    "bám sát tuyệt đối kiến thức trong tài liệu, trả về JSON đúng theo schema ExtractionResultSchema.\n"
+    "Quy tắc bắt buộc:\n"
+    "1. Chỉ tạo câu hỏi dựa trên kiến thức có thật trong tài liệu đầu vào, tuyệt đối không bịa kiến thức ngoài tài liệu.\n"
+    "2. Dùng Markdown + LaTeX ($...$ hoặc $$...$$) cho công thức toán/khoa học.\n"
+    "3. Với câu trắc nghiệm ('single_choice' hoặc 'multiple_choice'): luôn tạo đủ 4 lựa chọn A, B, C, D rõ ràng, "
+    "không trùng lặp, các phương án nhiễu hợp lý, và điền chính xác 'correct_answers' (ví dụ ['A']).\n"
+    "4. Với câu 'short_answer': điền câu trả lời ngắn chính xác vào 'correct_answers' (1 phần tử).\n"
+    "5. Với câu 'long_answer': điền đáp án mẫu đầy đủ vào 'correct_answers' (hoặc chia 'sub_questions' nếu có tình huống thực tế).\n"
+    "6. Luôn điền 'explanation' ngắn gọn (1-3 câu) giải thích tại sao đáp án đó đúng dựa trên lý thuyết.\n"
+    "7. Đặt confidence_level = 'high', needs_review = false (trừ khi tài liệu mờ/thiếu thông tin).\n"
+    "8. Đặt detected_title là tiêu đề môn học/chủ đề của tài liệu (không đặt tên phần con)."
 )
 
 
@@ -217,17 +235,30 @@ class GeminiClient:
         config: types.GenerateContentConfig,
         *,
         job_id: str | None = None,
+        action: AiUsageAction | None = None,
+        user_id: str | None = None,
     ) -> Any:
         sdk_client = self._get_sdk_client()
         last_error: Exception | None = None
 
         for attempt in range(self._max_rate_limit_retries + 1):
             try:
-                return sdk_client.models.generate_content(
+                response = sdk_client.models.generate_content(
                     model=self._model,
                     contents=contents,
                     config=config,
                 )
+                if action is not None:
+                    p_tok, c_tok, _ = _extract_token_usage(response)
+                    log_ai_usage(
+                        action=action,
+                        model_name=self._model,
+                        status="success",
+                        user_id=user_id,
+                        input_tokens=p_tok,
+                        output_tokens=c_tok,
+                    )
+                return response
             except Exception as exc:  # noqa: BLE001 - mapped explicitly below
                 if _is_retryable_api_error(exc):
                     last_error = exc
@@ -248,12 +279,26 @@ class GeminiClient:
                         self._max_rate_limit_retries,
                         job_id,
                     )
+                    if action is not None:
+                        log_ai_usage(
+                            action=action,
+                            model_name=self._model,
+                            status="rate_limited",
+                            user_id=user_id,
+                        )
                     raise GeminiRateLimitError(
                         f"Gemini API tạm quá tải (HTTP {_extract_status_code(exc)}) sau "
                         f"{self._max_rate_limit_retries} lần thử lại."
                     ) from exc
 
                 logger.exception("Gemini API unexpected error [job_id=%s]", job_id)
+                if action is not None:
+                    log_ai_usage(
+                        action=action,
+                        model_name=self._model,
+                        status="error",
+                        user_id=user_id,
+                    )
                 raise GeminiClientError(f"Lỗi khi gọi Gemini API: {exc}") from exc
 
         raise GeminiRateLimitError(f"Gemini API lỗi sau khi thử lại: {last_error}")
@@ -265,8 +310,9 @@ class GeminiClient:
         images: list[tuple[bytes, str]] | None = None,
         job_id: str | None = None,
         chunk_label: str | None = None,
+        system_instruction: str | None = None,
     ) -> GeminiExtractionResponse:
-        """Gọi Gemini Structured Outputs để bóc tách câu hỏi theo ExtractionResultSchema."""
+        """Gọi Gemini Structured Outputs để bóc tách hoặc sinh câu hỏi theo ExtractionResultSchema."""
         base_contents: list[Any] = [prompt_text]
         if images:
             for image_bytes, mime_type in images:
@@ -275,10 +321,10 @@ class GeminiClient:
                 )
 
         config = types.GenerateContentConfig(
-            system_instruction=EXTRACTION_SYSTEM_INSTRUCTION,
+            system_instruction=system_instruction or EXTRACTION_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_schema=_GeminiExtractionSchema,
-            temperature=0.1,
+            temperature=0.3 if system_instruction else 0.1,
         )
 
         total_prompt_tokens = 0
@@ -296,7 +342,12 @@ class GeminiClient:
                     "Hãy trả về lại JSON hợp lệ tuyệt đối theo schema."
                 )
 
-            response = self._call_with_backoff(attempt_contents, config, job_id=job_id)
+            response = self._call_with_backoff(
+                attempt_contents,
+                config,
+                job_id=job_id,
+                action="generate_theory" if system_instruction else "extract_exam",
+            )
             p_tok, c_tok, t_tok = _extract_token_usage(response)
             total_prompt_tokens += p_tok
             total_candidates_tokens += c_tok
@@ -380,7 +431,12 @@ class GeminiClient:
         config = types.GenerateContentConfig(
             temperature=0.2,
         )
-        response = self._call_with_backoff([prompt], config, job_id=question_id)
+        response = self._call_with_backoff(
+            [prompt],
+            config,
+            job_id=question_id,
+            action="explain",
+        )
         p_tok, c_tok, t_tok = _extract_token_usage(response)
         logger.info(
             "Gemini explanation call completed [question_id=%s model=%s "
@@ -425,7 +481,12 @@ class GeminiClient:
             response_schema=_GeminiBatchGradeResponse,
             temperature=0.0,
         )
-        response = self._call_with_backoff([prompt], config, job_id=attempt_id)
+        response = self._call_with_backoff(
+            [prompt],
+            config,
+            job_id=attempt_id,
+            action="grade_batch",
+        )
         p_tok, c_tok, t_tok = _extract_token_usage(response)
         logger.info(
             "Gemini batch grading completed [attempt_id=%s items=%d model=%s "
@@ -451,3 +512,45 @@ class GeminiClient:
                 status = "semantic_match"
             output[entry.item_key] = (status, entry.ai_feedback.strip())
         return output
+
+    def generate_cheat_sheet(
+        self,
+        *,
+        title: str,
+        content_text: str,
+        quiz_id: str | None = None,
+    ) -> tuple[str, int, int, int]:
+        """Sinh bảng tóm tắt ý chính (Cheat Sheet) dạng Markdown + KaTeX từ tài liệu hoặc bộ đề."""
+        trimmed_content = content_text.strip()[:24000]
+        prompt = (
+            f"Hãy tạo một bảng tóm tắt ý chính (Cheat Sheet) thật súc tích, rõ ràng, dễ ôn thi "
+            f"bằng tiếng Việt (giữ thuật ngữ chuyên ngành nếu tài liệu là tiếng Anh) cho chủ đề: {title}.\n"
+            "Yêu cầu định dạng Markdown + KaTeX ($...$ cho công thức):\n"
+            "- Chia 3–4 mục ngắn gọn: ## Khái niệm trọng tâm, ## Công thức & Nguyên lý cốt lõi, "
+            "## So sánh nhanh / Điểm dễ nhầm, ## Mẹo ghi nhớ nhanh.\n"
+            "- Dùng gạch đầu dòng ngắn gọn, dễ quét mắt trong 2 phút, tuyệt đối không viết lan man.\n\n"
+            f"NỘI DUNG NGUỒN:\n{trimmed_content}"
+        )
+        config = types.GenerateContentConfig(
+            temperature=0.2,
+            max_output_tokens=1500,
+        )
+        response = self._call_with_backoff(
+            [prompt],
+            config,
+            job_id=quiz_id,
+            action="cheat_sheet",
+        )
+        p_tok, c_tok, t_tok = _extract_token_usage(response)
+        logger.info(
+            "Gemini cheat sheet generated [quiz_id=%s model=%s prompt_tokens=%d candidates_tokens=%d total_tokens=%d]",
+            quiz_id,
+            self._model,
+            p_tok,
+            c_tok,
+            t_tok,
+        )
+        text = getattr(response, "text", None)
+        if not text or not isinstance(text, str) or not text.strip():
+            raise GeminiClientError("Gemini không trả về nội dung Cheat Sheet.")
+        return text.strip(), p_tok, c_tok, t_tok

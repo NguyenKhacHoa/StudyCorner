@@ -25,8 +25,90 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   multiple_choice: "Trắc nghiệm (nhiều đáp án)",
   true_false: "Đúng / Sai",
   short_answer: "Trả lời ngắn",
-  long_answer: "Trả lời dài",
+  long_answer: "Tự luận / Tình huống",
 };
+
+export interface SupportedQuestionTypeOption {
+  value: QuestionType;
+  label: string;
+  shortDescription: string;
+}
+
+export const SUPPORTED_QUESTION_TYPES: readonly SupportedQuestionTypeOption[] = [
+  {
+    value: "single_choice",
+    label: "Trắc nghiệm (1 đáp án)",
+    shortDescription: "Chọn 1 đáp án đúng nhất trong các lựa chọn A–D",
+  },
+  {
+    value: "multiple_choice",
+    label: "Trắc nghiệm (nhiều đáp án)",
+    shortDescription: "Chọn từ 2 đáp án đúng trở lên",
+  },
+  {
+    value: "true_false",
+    label: "Đúng / Sai",
+    shortDescription: "Nhận định Đúng hoặc Sai dựa trên kiến thức bài học",
+  },
+  {
+    value: "short_answer",
+    label: "Trả lời ngắn",
+    shortDescription: "Điền khái niệm, định nghĩa hoặc mệnh đề ngắn",
+  },
+  {
+    value: "long_answer",
+    label: "Tự luận / Tình huống",
+    shortDescription: "Phân tích sâu hoặc giải quyết tình huống thực tế",
+  },
+] as const;
+
+export type TheoryQuestionCountMode = "auto" | "custom";
+export type TheoryDifficulty = "mixed" | "easy" | "medium" | "hard";
+
+export interface TheoryBloomDifficultyOption {
+  value: TheoryDifficulty;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const THEORY_BLOOM_DIFFICULTIES: readonly TheoryBloomDifficultyOption[] = [
+  {
+    value: "mixed",
+    label: "Hỗn hợp – Chuẩn đề thi",
+    shortLabel: "Hỗn hợp",
+    description:
+      "~30% Nhận biết, 50% Hiểu & Vận dụng, 20% Phân tích tình huống — cân đối như đề thi thật.",
+  },
+  {
+    value: "easy",
+    label: "Dễ – Nhận biết",
+    shortLabel: "Dễ",
+    description:
+      "Hỏi trực tiếp khái niệm, định nghĩa, liệt kê trong bài; đáp án nhiễu dễ phân biệt.",
+  },
+  {
+    value: "medium",
+    label: "Trung bình – Hiểu & Vận dụng",
+    shortLabel: "Trung bình",
+    description:
+      "So sánh, giải thích nguyên lý, áp dụng vào ví dụ cụ thể; đáp án nhiễu hợp lý.",
+  },
+  {
+    value: "hard",
+    label: "Khó – Phân tích & Tình huống",
+    shortLabel: "Khó",
+    description:
+      "Bài toán/tình huống thực tế (case study), tìm lỗi sai, tổng hợp nhiều ý; đáp án nhiễu rất sát.",
+  },
+] as const;
+
+export function getBloomDifficultyDescription(difficulty: TheoryDifficulty): string {
+  return (
+    THEORY_BLOOM_DIFFICULTIES.find((d) => d.value === difficulty)?.description ??
+    ""
+  );
+}
 
 export function isOptionBasedQuestionType(type: QuestionType): boolean {
   return (
@@ -209,6 +291,7 @@ export const ExtractionResultSchema = z
   .object({
     detected_subject: z.string().trim().nullable().optional().default(null),
     detected_title: z.string().trim().nullable().optional().default(null),
+    cheat_sheet_md: z.string().nullable().optional().default(null),
     questions: z.array(QuestionSchema).default([]),
   })
   .strict();
