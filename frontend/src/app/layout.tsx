@@ -7,6 +7,14 @@ import {
   ThemeProvider,
 } from "@/components/providers/AppPreferencesProvider";
 import { QueryProvider } from "@/components/providers/QueryProvider";
+import {
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_TITLE_DEFAULT,
+  SITE_TITLE_TEMPLATE,
+  getGoogleSiteVerification,
+  getSiteUrl,
+} from "@/lib/seo";
 import "./globals.css";
 
 const inter = Inter({
@@ -16,9 +24,40 @@ const inter = Inter({
   display: "swap",
 });
 
+const siteUrl = getSiteUrl();
+const googleSiteVerification = getGoogleSiteVerification();
+
 export const metadata: Metadata = {
-  title: "StudyCorner — Smart Exam & Flashcard Companion",
-  description: "Turn Word, PDF, and image study materials into interactive quizzes, flashcards, and live group battles.",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: SITE_TITLE_DEFAULT,
+    template: SITE_TITLE_TEMPLATE,
+  },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    url: siteUrl,
+    siteName: SITE_NAME,
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
+    locale: "vi_VN",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_DESCRIPTION,
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
+  ...(googleSiteVerification
+    ? { verification: { google: googleSiteVerification } }
+    : {}),
 };
 
 interface RootLayoutProps {

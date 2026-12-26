@@ -1226,3 +1226,25 @@ Khắc phục nguyên nhân `Failed to fetch` khi gọi Admin API (hỗ trợ c�
 - Frontend TypeScript (`npx tsc --noEmit` với strict `i18next.d.ts`): **0 errors**.
 - Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **21 test files / 132 tests passed** (**0 file vi phạm hardcode tiếng Việt**).
 - Chưa verify trực quan chuyển đổi VI ↔ EN từng trang trực tiếp trên trình duyệt.
+
+
+---
+
+## Cấu hình SEO cơ bản cho Next.js App Router (`robots.ts`, `sitemap.ts`, `metadata` & OpenGraph)
+
+### Những gì đã hoàn thành
+1. **Biến môi trường & helper SEO dùng chung:**
+   - Tạo `frontend/src/lib/seo.ts`: xuất `DEFAULT_SITE_URL` (`https://studycorner-zeta.vercel.app`), `getSiteUrl()` (loại bỏ dấu `/` thừa ở cuối và fallback an toàn), `getGoogleSiteVerification()`, cùng hằng số `SITE_NAME`, `SITE_TITLE_DEFAULT`, `SITE_TITLE_TEMPLATE`, `SITE_DESCRIPTION` (148 ký tự, ASCII/English để giữ `i18n.integrity.test.ts` xanh 100%).
+   - Cập nhật `frontend/.env.example`: bổ sung `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_API_URL`, và ghi chú `# NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION`.
+2. **Metadata & OpenGraph Image:**
+   - Cập nhật `frontend/src/app/layout.tsx`: cấu hình `metadataBase`, `title` (`default` + `template`), `description`, `applicationName`, `alternates.canonical`, `openGraph` (`locale: "vi_VN"`), `twitter` (`summary_large_image`), `robots` (`index: true, follow: true`), và `verification.google` có điều kiện khi biến env tồn tại.
+   - Tạo `frontend/src/app/opengraph-image.tsx`: dùng `ImageResponse` (`next/og`, `1200x630`, PNG) thiết kế tối giản với logo, tên **StudyCorner**, tagline ngắn và 3 pill tính năng (`AI Exam Extraction`, `SM-2 Flashcards`, `Live Group Battle`).
+3. **Robots & Sitemap:**
+   - Tạo `frontend/src/app/robots.ts`: cho phép `/`, `/login`, `/register`, `/quizzes`; chặn `/admin`, `/profile`, `/history`, `/upload`, `/editor`, `/study`, `/battle`, `/flashcards`, `/join`, `/api`; trỏ `sitemap` tới `${siteUrl}/sitemap.xml`.
+   - Tạo `frontend/src/app/sitemap.ts`: trả về các URL công khai tĩnh (`/` priority `1.0`, `/quizzes` priority `0.8`, `/login` priority `0.5`) — đảm bảo không bao giờ làm fail bước build trên Vercel khi Render đang ngủ.
+
+### Kết quả Cổng kiểm tra (Đã verify)
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **22 test files / 136 tests passed** (bao gồm `src/lib/__tests__/seo.test.ts` và `src/lib/__tests__/i18n.integrity.test.ts`).
+- Frontend Production Build (`npm run build`): **thành công** (18/18 static pages, bao gồm `/robots.txt`, `/sitemap.xml`, `/opengraph-image`).
+- Chưa verify thực tế preview ảnh OpenGraph trên Zalo/Facebook/Discord và Google Search Console sau khi đẩy code lên Vercel.
