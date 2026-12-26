@@ -1248,3 +1248,30 @@ Khắc phục nguyên nhân `Failed to fetch` khi gọi Admin API (hỗ trợ c�
 - Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **22 test files / 136 tests passed** (bao gồm `src/lib/__tests__/seo.test.ts` và `src/lib/__tests__/i18n.integrity.test.ts`).
 - Frontend Production Build (`npm run build`): **thành công** (18/18 static pages, bao gồm `/robots.txt`, `/sitemap.xml`, `/opengraph-image`).
 - Chưa verify thực tế preview ảnh OpenGraph trên Zalo/Facebook/Discord và Google Search Console sau khi đẩy code lên Vercel.
+
+
+---
+
+## Chống AI tự tick đáp án (Hướng B: `auto_solve_missing_answers` + Guardrail hậu xử lý + Lọc màu xám đậm DOCX)
+
+### Những gì đã hoàn thành
+1. **Lọc màu xám đậm trung tính trong DOCX (`backend/app/services/parsers/docx_parser.py`):**
+   - Thêm `_is_neutral_dark_color(hex_color)` (`max(r,g,b) <= 95` và `max-min <= 30`) để bỏ qua màu văn bản thường như `#000000`, `#1F2937`, `#222222`, `#333333` — tránh gắn nhầm thẻ `[COLOR:#...]` khiến AI hiểu nhầm là đáp án được đánh dấu. Vẫn giữ nguyên các màu nhấn thực sự như `#FF0000`, `#2563EB`, `#008000`.
+2. **Siết Prompt Gemini & tách chế độ (`backend/app/services/gemini_client.py`):**
+   - Siết chặt `EXTRACTION_SYSTEM_INSTRUCTION` (mặc định tắt tự giải): cấm tuyệt đối AI tự giải bằng kiến thức riêng khi tài liệu không có đáp án/dấu hiệu nổi bật khác biệt giữa các lựa chọn.
+   - Bổ sung `EXTRACTION_AUTO_SOLVE_SYSTEM_INSTRUCTION`: chỉ dùng khi `auto_solve_missing_answers = True`, cho phép AI điền đáp án gợi ý nhưng bắt buộc đặt `needs_review = true`, `confidence_level = "medium"/"low"` và `review_reason = "Đáp án do AI tự giải gợi ý — vui lòng kiểm tra lại."`.
+   - Sửa telemetry `ai_usage_logs` để chế độ auto-solve trong bóc tách đề vẫn ghi nhận `action = "extract_exam"`.
+3. **Guardrail hậu xử lý & API (`backend/app/services/extraction_service.py`, `backend/app/routers/extraction.py`):**
+   - Thêm `auto_solve_missing_answers: bool = False` vào `StartExtractionJobRequest` và `TheoryGenerationOptions`.
+   - Thêm `document_has_explicit_answer_signals(raw_text)` (kiểm tra từ khóa `Answer:`/`Đáp án:`/`Key:`, dấu `✓`/`*`, bảng đáp án, hoặc định dạng nội dung khác biệt giữa các lựa chọn; an toàn giữ nguyên kết quả Vision khi `raw_text` rỗng/PDF scan thuần).
+   - Cập nhật `merge_and_normalize_results(...)`: khi đề không có dấu hiệu đáp án rõ ràng, nếu `auto_solve_missing_answers = False` → xóa sạch đáp án AI tự bịa (`correct_answers = []`, `sub_questions[].answer = ""`) và ép `needs_review = True`, `confidence_level = "low"`; nếu `True` → giữ đáp án gợi ý nhưng ép `needs_review = True` và hạ `confidence_level` tối đa `"medium"`.
+   - Sửa đọc PDF toàn trang khi kiểm tra `document_has_explicit_answer_signals` (thay vì chỉ 3 trang đầu) để không xóa nhầm bảng đáp án nằm ở cuối đề.
+4. **Checkbox tùy chọn trên Frontend `/upload` (`useExtractionJob.ts`, `upload/page.tsx`, `vi.json`, `en.json`):**
+   - Thêm toggle `upload.autoSolveLabel` (mặc định **tắt**) trong chế độ `extract_exam`, truyền `auto_solve_missing_answers` sang Backend, tuân thủ 100% chuẩn i18n và Dark Mode.
+
+### Kết quả Cổng kiểm tra (Đã verify — Toàn bộ dự án)
+- Backend Pytest (`backend/tests/test_auto_solve_and_guardrail.py` + toàn bộ suite): **95 passed** (đã tự phát hiện & sửa 3 lỗi nhỏ về ngưỡng màu `#1F2937`, nhận diện style bọc toàn dòng `[BOLD]A. ...[/BOLD]` và mock `get_supabase_admin_client` trong test).
+- Frontend TypeScript (`npx tsc --noEmit`): **0 errors**.
+- Frontend Vitest (`npx vitest run --pool=threads --maxWorkers=1`): **22 test files / 136 tests passed** (bao gồm `i18n.integrity.test.ts` — 0 vi phạm hardcode tiếng Việt, và `seo.test.ts`).
+- Frontend Production Build (`npm run build`): **thành công** (18/18 static pages).
+- Chưa verify E2E trực tiếp trên trình duyệt với file Word không có đáp án thật gọi Gemini API.

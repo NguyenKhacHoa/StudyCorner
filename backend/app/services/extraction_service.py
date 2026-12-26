@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.supabase_client import get_supabase_admin_client
 from app.schemas.quiz import ExtractionResultSchema, QuestionSchema
 from app.services.gemini_client import (
+    EXTRACTION_AUTO_SOLVE_SYSTEM_INSTRUCTION,
     THEORY_GENERATION_SYSTEM_INSTRUCTION,
     GeminiClient,
     GeminiClientError,
@@ -189,6 +190,108 @@ def is_suspected_orphan_subquestion(question: QuestionSchema) -> bool:
     return any(phrase in lower_stem for phrase in _CONTEXT_DEPENDENT_PHRASES)
 
 
+_ANSWER_KEY_PHRASE_RE = re.compile(
+    r"(?:^|\b)(?:answer|answers|ans|đáp\s*án|lời\s*giải|correct\s*answer|answer\s*key|bảng\s*đáp\s*án)\s*[:\-–—]",
+    re.IGNORECASE | re.MULTILINE,
+)
+_CHECKMARK_OR_STAR_OPTION_RE = re.compile(
+    r"[✓✔✅]|\*[A-H][\.\)]|[A-H]\*[\.\)]"
+)
+_COMPACT_ANSWER_PAIR_RE = re.compile(
+    r"(?:câu\s*)?\d+\s*[\.\-:\)]\s*[A-H](?:\s|$|,|;|\|)",
+    re.IGNORECASE,
+)
+_TABLE_KEY_CONTEXT_RE = re.compile(r"(?:đáp\s*án|answer\s*key|\bkey\b)", re.IGNORECASE)
+_STYLE_TAG_STRIP_RE = re.compile(
+    r"\[/?(?:BOLD|UNDERLINE|COLOR(?::#[0-9A-Fa-f]+)?|HIGHLIGHT(?::[^\]]+)?)\]"
+)
+_STYLE_TAG_TOKEN_RE = re.compile(
+    r"\[(BOLD|UNDERLINE|COLOR:#[0-9A-Fa-f]+|HIGHLIGHT:[^\]]+)\]"
+)
+_OPTION_LINE_RE = re.compile(
+    r"^\s*(?:\[/?(?:BOLD|UNDERLINE|COLOR(?::#[0-9A-Fa-f]+)?|HIGHLIGHT(?::[^\]]+)?)\]\s*)*"
+    r"[A-H][\.\)]\s*(.+)$"
+)
+_OPTION_LABEL_PREFIX_RE = re.compile(
+    r"^\s*(?:\[/?(?:BOLD|UNDERLINE|COLOR(?::#[0-9A-Fa-f]+)?|HIGHLIGHT(?::[^\]]+)?)\]\s*)*"
+    r"[A-H][\.\)](?:\s*\[/(?:BOLD|UNDERLINE|COLOR|HIGHLIGHT)\])*\s*"
+)
+_AI_SUGGESTED_REVIEW_REASON = "Đáp án do AI tự giải gợi ý — vui lòng kiểm tra lại."
+_MISSING_ANSWER_REVIEW_REASON = "Thiếu đáp án đúng trong tài liệu gốc."
+
+
+_STYLE_TAG_CLOSE_RE = re.compile(r"\[/(BOLD|UNDERLINE|COLOR|HIGHLIGHT)\]")
+_OPTION_LEADING_TAGS_RE = re.compile(
+    r"^\s*((?:\[(?:BOLD|UNDERLINE|COLOR:#[0-9A-Fa-f]+|HIGHLIGHT:[^\]]+)\]\s*)+)[A-H][\.\)]"
+)
+_OPTION_LABEL_ONLY_CLOSED_RE = re.compile(
+    r"^\s*(?:\[(?:BOLD|UNDERLINE|COLOR:#[0-9A-Fa-f]+|HIGHLIGHT:[^\]]+)\]\s*)+[A-H][\.\)]\s*(?:\[/(?:BOLD|UNDERLINE|COLOR|HIGHLIGHT)\]\s*)+"
+)
+
+
+def _extract_option_content_style_tags(raw_line: str) -> frozenset[str]:
+    """
+    Trích các thẻ định dạng áp dụng lên PHẦN NỘI DUNG của lựa chọn (A./B./C./D.).
+    Bỏ qua trường hợp chỉ riêng nhãn 'A.' được in đậm ([BOLD]A.[/BOLD] nội dung thường),
+    nhưng giữ lại khi cả dòng được bọc ([BOLD]A. Nội dung đúng[/BOLD]).
+    """
+    content_part = _OPTION_LABEL_PREFIX_RE.sub("", raw_line, count=1).strip()
+    if not content_part:
+        return frozenset()
+
+    tags: set[str] = set(_STYLE_TAG_TOKEN_RE.findall(content_part))
+
+    # Nếu nhãn đầu dòng được bọc style nhưng KHÔNG đóng ngay sau dấu chấm ('A.'),
+    # nghĩa là style đó kéo dài vào phần nội dung lựa chọn (vd: [BOLD]A. Correct[/BOLD]).
+    if not _OPTION_LABEL_ONLY_CLOSED_RE.match(raw_line):
+        leading = _OPTION_LEADING_TAGS_RE.match(raw_line)
+        if leading:
+            tags.update(_STYLE_TAG_TOKEN_RE.findall(leading.group(1)))
+
+    # Bổ sung fallback nếu content_part có thẻ đóng mà không có thẻ mở tương ứng
+    for close_name in _STYLE_TAG_CLOSE_RE.findall(content_part):
+        if close_name in ("BOLD", "UNDERLINE") and close_name not in tags:
+            tags.add(close_name)
+
+    return frozenset(tags)
+
+
+def document_has_explicit_answer_signals(raw_text: str | None) -> bool:
+    """
+    Kiểm tra xem văn bản gốc của đề thi có dấu hiệu chứa đáp án rõ ràng hay không.
+    - Nếu raw_text rỗng/None (PDF scan thuần hoặc ảnh) -> trả True để không xóa đáp án Vision nhìn thấy.
+    - Trả True nếu có từ khóa Answer:/Đáp án:/Key:, dấu tick/dấu *, bảng đáp án,
+      hoặc có ít nhất một lựa chọn có định dạng (BOLD/UNDERLINE/COLOR/HIGHLIGHT) khác biệt với lựa chọn còn lại.
+    """
+    if raw_text is None or not raw_text.strip():
+        return True
+
+    plain_text = _STYLE_TAG_STRIP_RE.sub("", raw_text)
+    if _ANSWER_KEY_PHRASE_RE.search(plain_text):
+        return True
+    if _CHECKMARK_OR_STAR_OPTION_RE.search(plain_text):
+        return True
+
+    compact_matches = _COMPACT_ANSWER_PAIR_RE.findall(plain_text)
+    if len(compact_matches) >= 2:
+        return True
+    if len(compact_matches) == 1 and _TABLE_KEY_CONTEXT_RE.search(plain_text):
+        return True
+
+    option_style_signatures: list[frozenset[str]] = []
+    for raw_line in raw_text.splitlines():
+        if not _OPTION_LINE_RE.match(raw_line):
+            continue
+        option_style_signatures.append(_extract_option_content_style_tags(raw_line))
+
+    if len(option_style_signatures) >= 2:
+        unique_signatures = set(option_style_signatures)
+        if len(unique_signatures) > 1:
+            return True
+
+    return False
+
+
 def merge_and_normalize_results(
     chunk_results: list[ExtractionResultSchema],
     *,
@@ -196,10 +299,13 @@ def merge_and_normalize_results(
     raw_text: str | None = None,
     file_name: str | None = None,
     deduplicate_stems: bool = False,
+    auto_solve_missing_answers: bool = False,
+    enforce_answer_key_guardrail: bool = False,
 ) -> ExtractionResultSchema:
     """
     Gộp kết quả từ nhiều chunk, đánh số lại order_index từ 1..N,
     tùy chọn loại bỏ câu trùng lặp (khi sinh nhiều cụm từ lý thuyết),
+    tùy chọn áp dụng guardrail chống AI tự giải đáp án khi đề không có answer key,
     và tự động set needs_review = True nếu thiếu đáp án, dưới 2 lựa chọn,
     hoặc confidence_level == 'low'.
     """
@@ -207,6 +313,11 @@ def merge_and_normalize_results(
     detected_title: str | None = None
     normalized_questions: list[QuestionSchema] = []
     seen_stems: set[str] = set()
+    missing_explicit_answers = (
+        enforce_answer_key_guardrail
+        and raw_text is not None
+        and not document_has_explicit_answer_signals(raw_text)
+    )
 
     for chunk in chunk_results:
         if not detected_subject and chunk.detected_subject:
@@ -239,6 +350,36 @@ def merge_and_normalize_results(
 
             needs_review = working_q.needs_review
             confidence_level = working_q.confidence_level
+            correct_answers = list(working_q.correct_answers)
+
+            if missing_explicit_answers:
+                if not auto_solve_missing_answers:
+                    correct_answers = []
+                    if working_q.sub_questions:
+                        working_q = working_q.model_copy(
+                            update={
+                                "sub_questions": [
+                                    sq.model_copy(update={"answer": ""})
+                                    for sq in working_q.sub_questions
+                                ]
+                            }
+                        )
+                    needs_review = True
+                    confidence_level = "low"
+                    if _MISSING_ANSWER_REVIEW_REASON.lower() not in " ".join(reasons).lower():
+                        reasons.append(_MISSING_ANSWER_REVIEW_REASON)
+                else:
+                    has_any_answer = bool(correct_answers) or any(
+                        bool(sq.answer.strip()) for sq in working_q.sub_questions
+                    )
+                    if has_any_answer:
+                        needs_review = True
+                        if confidence_level == "high":
+                            confidence_level = "medium"
+                        if "ai tự giải" not in " ".join(reasons).lower():
+                            reasons.append(_AI_SUGGESTED_REVIEW_REASON)
+
+            working_q = working_q.model_copy(update={"correct_answers": correct_answers})
 
             has_complete_sub_answers = (
                 len(working_q.sub_questions) > 0
@@ -251,8 +392,8 @@ def merge_and_normalize_results(
 
             if len(working_q.correct_answers) == 0 and not has_complete_sub_answers:
                 needs_review = True
-                if "thiếu đáp án" not in (working_q.review_reason or "").lower():
-                    reasons.append("Thiếu đáp án đúng trong tài liệu gốc.")
+                if "thiếu đáp án" not in " ".join(reasons).lower():
+                    reasons.append(_MISSING_ANSWER_REVIEW_REASON)
 
             if has_missing_sub_answer:
                 needs_review = True
@@ -412,6 +553,7 @@ class TheoryGenerationOptions:
     question_types: tuple[str, ...] = ("single_choice", "short_answer")
     difficulty: TheoryDifficulty = "mixed"
     generate_cheat_sheet: bool = True
+    auto_solve_missing_answers: bool = False
 
 
 def estimate_auto_question_count(
@@ -579,8 +721,17 @@ def run_extraction_job(
             generation_options is not None
             and generation_options.mode == "generate_from_theory"
         )
+        auto_solve = bool(
+            not is_theory_mode
+            and generation_options is not None
+            and generation_options.auto_solve_missing_answers
+        )
         custom_system_instruction = (
-            THEORY_GENERATION_SYSTEM_INSTRUCTION if is_theory_mode else None
+            THEORY_GENERATION_SYSTEM_INSTRUCTION
+            if is_theory_mode
+            else EXTRACTION_AUTO_SOLVE_SYSTEM_INSTRUCTION
+            if auto_solve
+            else None
         )
 
         if validated.source_file_type == "docx":
@@ -707,9 +858,8 @@ def run_extraction_job(
 
         elif validated.source_file_type == "pdf":
             parsed_pdf = parse_pdf_bytes(file_bytes, chunk_size=settings.pdf_chunk_size)
-            raw_document_text = "\n".join(
-                p.text for p in parsed_pdf.pages[:3] if p.text
-            ) or None
+            all_pdf_text = "\n".join(p.text for p in parsed_pdf.pages if p.text).strip()
+            raw_document_text = all_pdf_text or None
             document_header_lines = parsed_pdf.document_header_lines
             total_pages = parsed_pdf.total_pages
             total_chunks = max(len(parsed_pdf.chunks), 1)
@@ -827,6 +977,8 @@ def run_extraction_job(
             raw_text=raw_document_text,
             file_name=str(job_row.get("file_name") or ""),
             deduplicate_stems=is_theory_mode,
+            auto_solve_missing_answers=auto_solve,
+            enforce_answer_key_guardrail=(not is_theory_mode),
         )
 
         # Sinh kèm Cheat Sheet khi ở chế độ lý thuyết và người dùng bật generate_cheat_sheet

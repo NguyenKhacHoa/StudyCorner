@@ -63,6 +63,22 @@ def extract_document_header_lines(lines: list[str], *, max_lines: int = 5) -> tu
     return tuple(headers)
 
 
+def _is_neutral_dark_color(hex_color: str) -> bool:
+    """Bỏ qua màu đen hoặc xám đậm trung tính (body text thường dùng như #1F2937, #222222, #333333)."""
+    cleaned = hex_color.lstrip("#").upper()
+    if len(cleaned) != 6:
+        return cleaned == "000000"
+    try:
+        r = int(cleaned[0:2], 16)
+        g = int(cleaned[2:4], 16)
+        b = int(cleaned[4:6], 16)
+    except ValueError:
+        return cleaned == "000000"
+    high = max(r, g, b)
+    low = min(r, g, b)
+    return high <= 95 and (high - low) <= 30
+
+
 def _run_style_tags(run: Run) -> list[str]:
     tags: list[str] = []
     if run.bold is True:
@@ -73,7 +89,7 @@ def _run_style_tags(run: Run) -> list[str]:
     color = run.font.color
     if color is not None and color.rgb is not None:
         hex_color = str(color.rgb).upper()
-        if hex_color != "000000":
+        if not _is_neutral_dark_color(hex_color):
             tags.append(f"COLOR:#{hex_color}")
 
     highlight = run.font.highlight_color

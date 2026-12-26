@@ -81,6 +81,8 @@ export default function UploadPage() {
   ]);
   const [difficulty, setDifficulty] = useState<TheoryDifficulty>("mixed");
   const [generateCheatSheet, setGenerateCheatSheet] = useState<boolean>(true);
+  const [autoSolveMissingAnswers, setAutoSolveMissingAnswers] =
+    useState<boolean>(false);
 
   function toggleQuestionType(t: QuestionType) {
     setSelectedTypes((prev) => {
@@ -135,6 +137,8 @@ export default function UploadPage() {
         question_types: selectedTypes,
         difficulty,
         generate_cheat_sheet: generateCheatSheet,
+        auto_solve_missing_answers:
+          uploadMode === "extract_exam" ? autoSolveMissingAnswers : false,
       });
       setSelectedFile(null);
     } catch {
@@ -207,6 +211,32 @@ export default function UploadPage() {
                 </p>
               </button>
             </div>
+
+            {/* Tùy chọn cho chế độ Bóc tách đề thi */}
+            {uploadMode === "extract_exam" ? (
+              <div className="border-t border-border pt-4">
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border-strong bg-background/50 p-3.5 transition-colors hover:bg-item-hover">
+                  <input
+                    type="checkbox"
+                    checked={autoSolveMissingAnswers}
+                    onChange={(e) => setAutoSolveMissingAnswers(e.target.checked)}
+                    className="mt-0.5 size-4 shrink-0 rounded accent-blue-600"
+                  />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-sm font-medium text-foreground">
+                      {t("upload.autoSolveLabel")}
+                    </p>
+                    <p className="text-xs leading-relaxed text-muted">
+                      {t(
+                        autoSolveMissingAnswers
+                          ? "upload.autoSolveDescOn"
+                          : "upload.autoSolveDescOff",
+                      )}
+                    </p>
+                  </div>
+                </label>
+              </div>
+            ) : null}
 
             {/* Khối cấu hình xếp theo từng hàng ngang rõ ràng (khi chọn Tạo câu hỏi từ lý thuyết) */}
             {uploadMode === "generate_from_theory" ? (

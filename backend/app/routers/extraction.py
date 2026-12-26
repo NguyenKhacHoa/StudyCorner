@@ -41,6 +41,7 @@ class StartExtractionJobRequest(BaseModel):
     )
     difficulty: TheoryDifficulty = "mixed"
     generate_cheat_sheet: bool = True
+    auto_solve_missing_answers: bool = False
 
     @model_validator(mode="after")
     def validate_question_count(self) -> StartExtractionJobRequest:
@@ -178,17 +179,14 @@ def start_extraction_job(
         }
     )
 
-    generation_options = (
-        TheoryGenerationOptions(
-            mode=payload.mode,
-            question_count_mode=payload.question_count_mode,
-            question_count=payload.question_count,
-            question_types=tuple(dict.fromkeys(payload.question_types)),
-            difficulty=payload.difficulty,
-            generate_cheat_sheet=payload.generate_cheat_sheet,
-        )
-        if payload.mode == "generate_from_theory"
-        else None
+    generation_options = TheoryGenerationOptions(
+        mode=payload.mode,
+        question_count_mode=payload.question_count_mode,
+        question_count=payload.question_count,
+        question_types=tuple(dict.fromkeys(payload.question_types)),
+        difficulty=payload.difficulty,
+        generate_cheat_sheet=payload.generate_cheat_sheet,
+        auto_solve_missing_answers=payload.auto_solve_missing_answers,
     )
 
     background_tasks.add_task(

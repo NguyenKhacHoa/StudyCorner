@@ -32,6 +32,7 @@ export interface UploadDocumentOptions {
   question_types?: QuestionType[];
   difficulty?: TheoryDifficulty;
   generate_cheat_sheet?: boolean;
+  auto_solve_missing_answers?: boolean;
 }
 
 export const EXTRACTION_HISTORY_QUERY_KEY = ["studycorner", "extraction-jobs"] as const;
@@ -209,6 +210,10 @@ export function useExtractionJob() {
             : ["single_choice", "short_answer"];
         requestBody.difficulty = options.difficulty ?? "mixed";
         requestBody.generate_cheat_sheet = options.generate_cheat_sheet ?? true;
+      } else {
+        requestBody.auto_solve_missing_answers = Boolean(
+          options?.auto_solve_missing_answers,
+        );
       }
 
       const { response, payload } = await fetchWithSupabaseAuth(

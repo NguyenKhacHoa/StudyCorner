@@ -266,5 +266,7 @@ describe("Upload Theory Generation — SUPPORTED_QUESTION_TYPES, Auto/Custom & B
     expect(source).toContain("THEORY_BLOOM_DIFFICULTIES");
     expect(source).toContain('t("upload.extractExamMode")');
     expect(source).toContain('t("upload.generateTheoryMode")');
+    expect(source).toContain('t("upload.autoSolveLabel")');
+    expect(source).toContain("auto_solve_missing_answers");
   });
 });

@@ -101,12 +101,31 @@ EXTRACTION_SYSTEM_INSTRUCTION = (
     "   - Với 'long_answer', context_text và sub_questions là KHÔNG BẮT BUỘC: nếu là câu tự luận thông thường không có tình huống thì để context_text = null và sub_questions = [].\n"
     "   - CẤM TUYỆT ĐỐI đưa tiêu đề bài học/chương/phần (như 'Lecture 07 – ISO 9000', 'Chapter 2', 'Part II', 'Step 1 – ...', 'Bài ...', 'Chương ...') vào context_text. Chỉ điền context_text khi có đoạn văn mô tả tình huống/case study thực sự (ít nhất 1 câu hoàn chỉnh mô tả bối cảnh).\n"
     "   - CẤM TUYỆT ĐỐI tách các ý con a), b), c), d) thuộc cùng một Question / Scenario / Tình huống thành nhiều câu short_answer rời rạc: phải gom trọn thành 01 câu 'long_answer' duy nhất, giữ nguyên văn đoạn Scenario (cả bản dịch nếu có, KHÔNG tự tóm tắt hay lược bỏ) vào context_text và đưa từng ý con vào sub_questions: [{label, prompt, answer, translation}].\n"
-    "4. Nếu tài liệu Word có đánh dấu đáp án bằng [BOLD], [UNDERLINE], [COLOR:...] hoặc [HIGHLIGHT:...], "
-    "hãy dựa vào đó xác định correct_answers.\n"
+    "4. Chỉ xác định correct_answers từ dấu hiệu định dạng rõ ràng khi CÓ SỰ KHÁC BIỆT GIỮA CÁC LỰA CHỌN "
+    "(ví dụ: chỉ 1 đáp án được [BOLD], [UNDERLINE], [COLOR:...] hoặc [HIGHLIGHT:...] trong khi các lựa chọn khác không có). "
+    "Nếu tất cả các lựa chọn đều cùng một kiểu định dạng (hoặc chỉ chữ cái đầu A., B., C., D. được in đậm), "
+    "TUYỆT ĐỐI KHÔNG coi đó là đáp án đúng.\n"
     "5. Chỉ điền explanation khi tài liệu có lời giải/giải thích thực sự; không tự điền bản dịch nghĩa đơn thuần vào explanation (để null nếu không có lời giải).\n"
-    "6. Nếu tài liệu không có đáp án rõ ràng, đặt correct_answers = [], confidence_level = 'low', "
-    "needs_review = true và ghi rõ review_reason.\n"
+    "6. CẤM TUYỆT ĐỐI tự giải đề bằng kiến thức riêng của bạn khi tài liệu gốc không có đáp án rõ ràng "
+    "(không có dòng Answer:/Đáp án:/Key:, dấu *, bảng đáp án cuối đề, hay lựa chọn được đánh dấu nổi bật khác biệt). "
+    "Trong trường hợp đó, BẮT BUỘC đặt correct_answers = [], confidence_level = 'low', "
+    "needs_review = true và review_reason = 'Thiếu đáp án đúng trong tài liệu gốc.'.\n"
     "7. Không bịa thêm trường ngoài schema."
+)
+
+EXTRACTION_AUTO_SOLVE_SYSTEM_INSTRUCTION = (
+    EXTRACTION_SYSTEM_INSTRUCTION.replace(
+        "6. CẤM TUYỆT ĐỐI tự giải đề bằng kiến thức riêng của bạn khi tài liệu gốc không có đáp án rõ ràng "
+        "(không có dòng Answer:/Đáp án:/Key:, dấu *, bảng đáp án cuối đề, hay lựa chọn được đánh dấu nổi bật khác biệt). "
+        "Trong trường hợp đó, BẮT BUỘC đặt correct_answers = [], confidence_level = 'low', "
+        "needs_review = true và review_reason = 'Thiếu đáp án đúng trong tài liệu gốc.'.\n",
+        "6. Nếu tài liệu gốc CÓ đáp án rõ ràng (bảng đáp án, dòng Answer:/Đáp án:/Key:, dấu *, hoặc lựa chọn được đánh dấu nổi bật khác biệt), "
+        "hãy trích xuất chính xác đáp án đó. "
+        "Nếu câu hỏi KHÔNG có đáp án trong tài liệu gốc, hãy tự giải để điền đáp án GỢI Ý vào correct_answers "
+        "(hoặc sub_questions[].answer đối với câu long_answer có ý con), NHƯNG BẮT BUỘC đặt needs_review = true, "
+        "confidence_level = 'medium' (hoặc 'low' nếu không chắc chắn) và "
+        "review_reason = 'Đáp án do AI tự giải gợi ý — vui lòng kiểm tra lại.'.\n",
+    )
 )
 
 THEORY_GENERATION_SYSTEM_INSTRUCTION = (
@@ -346,7 +365,11 @@ class GeminiClient:
                 attempt_contents,
                 config,
                 job_id=job_id,
-                action="generate_theory" if system_instruction else "extract_exam",
+                action=(
+                    "generate_theory"
+                    if system_instruction == THEORY_GENERATION_SYSTEM_INSTRUCTION
+                    else "extract_exam"
+                ),
             )
             p_tok, c_tok, t_tok = _extract_token_usage(response)
             total_prompt_tokens += p_tok
